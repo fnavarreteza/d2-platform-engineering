@@ -1,5 +1,5 @@
 variable "project_id" {
-  description = "Primary GCP project hosting the GKE Day-2 agentic platform."
+  description = "Host GCP project running the Day-2 control plane (and default target in single_project scope)."
   type        = string
 }
 
@@ -10,8 +10,45 @@ variable "region" {
 }
 
 variable "gke_cluster_name" {
-  description = "Existing GKE cluster targeted by Day-2 operations."
+  description = "Optional default GKE cluster name."
   type        = string
+  default     = ""
+}
+
+variable "scope_type" {
+  description = "Target hierarchy scope: single_project, multi_project, or organization."
+  type        = string
+  default     = "single_project"
+
+  validation {
+    condition     = contains(["single_project", "multi_project", "organization"], var.scope_type)
+    error_message = "scope_type must be single_project, multi_project, or organization."
+  }
+}
+
+variable "target_project_ids" {
+  description = "Explicit GCP project IDs evaluated when scope_type is multi_project (defaults to [project_id] if empty)."
+  type        = list(string)
+  default     = []
+}
+
+variable "organization_id" {
+  description = "Numeric GCP organization ID required when scope_type is organization."
+  type        = string
+  default     = ""
+}
+
+variable "resource_types" {
+  description = "GCP services included in Day-2 evaluations."
+  type        = list(string)
+  default     = ["gke", "cloud_sql", "gce", "dataproc", "vertex_ai"]
+
+  validation {
+    condition = length(var.resource_types) > 0 && alltrue([
+      for rt in var.resource_types : contains(["gke", "cloud_sql", "gce", "dataproc", "vertex_ai"], rt)
+    ])
+    error_message = "resource_types entries must be from gke, cloud_sql, gce, dataproc, vertex_ai."
+  }
 }
 
 variable "autonomy_level" {
@@ -37,13 +74,24 @@ variable "execution_mode" {
 }
 
 variable "cluster_mode" {
-  description = "Cluster backend (memory for Cloud Run MVP smoke tests or gke when Kubernetes API credentials are configured)."
+  description = "GKE cluster backend (memory for Cloud Run MVP smoke tests or gke when Kubernetes API credentials are configured)."
   type        = string
   default     = "memory"
 
   validation {
     condition     = contains(["memory", "gke"], var.cluster_mode)
     error_message = "cluster_mode must be memory or gke."
+  }
+}
+
+variable "inventory_mode" {
+  description = "Org project discovery and Cloud SQL/GCE/Dataproc/Vertex AI inventory backend (memory or gcp for Cloud Asset Inventory v1)."
+  type        = string
+  default     = "memory"
+
+  validation {
+    condition     = contains(["memory", "gcp"], var.inventory_mode)
+    error_message = "inventory_mode must be memory or gcp."
   }
 }
 

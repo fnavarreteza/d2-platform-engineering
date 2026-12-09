@@ -6,6 +6,14 @@ default disposition := "NOTIFICATION_ONLY"
 max_blast_radius := 0.20
 min_auto_confidence := 0.85
 
+supported_resource_types := {
+  "gke",
+  "cloud_sql",
+  "gce",
+  "dataproc",
+  "vertex_ai",
+}
+
 action_min_level := {
   "read_telemetry": 0,
   "detect_drift": 0,
@@ -23,17 +31,27 @@ action_min_level := {
 # Conservative fallback to L3 for unrecognized action types.
 required_level := object.get(action_min_level, input.action_type, 3)
 
+valid_resource_type if {
+  not input.resource_type
+}
+
+valid_resource_type if {
+  input.resource_type in supported_resource_types
+}
+
 is_mutating if {
   required_level >= 1
 }
 
-# Read-only L0 actions and reporting are always permitted.
+# Read-only L0 actions and reporting are always permitted for valid services.
 allow if {
+  valid_resource_type
   not is_mutating
 }
 
 # Mutating actions require automatic mode, required level, dry-run, and caps.
 allow if {
+  valid_resource_type
   is_mutating
   input.execution_mode == "automatic"
   input.autonomy_level >= required_level
@@ -73,11 +91,21 @@ has_resource_limits if {
 }
 
 has_resource_limits if {
+  input.resource_type
+  input.resource_type != "gke"
+}
+
+has_resource_limits if {
   every container in input.manifest.spec.template.spec.containers {
     container.resources.requests.cpu != ""
     container.resources.requests.memory != ""
     container.resources.limits.memory != ""
   }
+}
+
+deny contains msg if {
+  not valid_resource_type
+  msg := sprintf("Unsupported resource_type %q", [input.resource_type])
 }
 
 deny contains msg if {

@@ -1,9 +1,9 @@
-# Technical Specification: GKE Day-2 Agentic Engineering Platform (Gemini + Google ADK)
+# Technical Specification: Multi-Service GCP Day-2 Agentic Engineering Platform (Gemini + Google ADK)
 
-- **Version:** 0.2.0
+- **Version:** 0.3.0
 - **Status:** Draft — Sanitized Reference Blueprint
-- **Target Scope:** Existing Google Kubernetes Engine (GKE) deployments across one or more GCP projects (brownfield-first)
-- **Core Stack:** Python 3.12, Gemini (`gemini-2.5-flash`, `gemini-2.5-pro`), Google Agent Development Kit (ADK), Google Cloud Essential Contacts v1 (`google-cloud-essential-contacts>=1.15.0`), FastAPI, vanilla HTML/CSS/JS management console, Open Policy Agent (OPA / Rego), Terraform, Google Cloud Run v2, Pub/Sub, Cloud Scheduler
+- **Target Scope:** Existing **GKE**, **Cloud SQL**, **GCE**, **Dataproc**, and **Vertex AI** workloads across a single GCP project (`single_project`), multiple explicit projects (`multi_project`), or an entire GCP organization (`organization`)
+- **Core Stack:** Python 3.12, Gemini (`gemini-2.5-flash`, `gemini-2.5-pro`), Google Agent Development Kit (ADK), Google Cloud Asset Inventory v1 (`google-cloud-asset>=4.5.0`), Google Cloud Essential Contacts v1 (`google-cloud-essential-contacts>=1.15.0`), FastAPI, vanilla HTML/CSS/JS management console, Open Policy Agent (OPA / Rego), Terraform, Google Cloud Run v2, Pub/Sub, Cloud Scheduler
 
 ---
 
@@ -36,6 +36,8 @@ This platform overlays a **non-invasive, brownfield-first agentic control plane*
 | Management web interface & REST API | Implemented (`gke_day2_platform/web/` + FastAPI `/v1/*` routes) with zero CDN dependencies and RBAC (`viewer`, `operator`, `admin`) | Front with Cloud Load Balancing + Identity-Aware Proxy (IAP) with cryptographic JWT verification |
 | State persistence | Protocol-backed `InMemoryStateStore` (`store.py`) for users, runs, findings, reports, and remediations | Managed Cloud SQL (PostgreSQL) or Firestore implementation of `PlatformStateStore` |
 | Report delivery transport | `InMemoryAdminNotifier` logging `EssentialContactsReportPublished` with resolved recipient list | Pub/Sub publisher writing to `gke-day2-admin-reports` feeding an email/SMTP, ChatOps, or ITSM fan-out worker |
+| Multi-project & organization scope | Implemented (`cloud_resources.py`) for `single_project`, `multi_project`, and recursive `organization` project discovery via `AssetServiceClient.search_all_resources` (`cloudresourcemanager.googleapis.com/Project`, `state:ACTIVE`) | Add periodic discovery caching and optional project exclude-label filters |
+| Multi-service inventory (5 GCP services) | Implemented across `gke`, `cloud_sql` (`sqladmin.googleapis.com/Instance`), `gce` (`compute.googleapis.com/Instance`), `dataproc` (`dataproc.googleapis.com/Cluster`), and `vertex_ai` (`aiplatform.googleapis.com/Endpoint`) with shared FinOps, drift, SRE, and security evaluators | Enrich with Cloud Monitoring P95 metrics, Cloud Logging queries, Admin Activity diffs, and Security Command Center findings per service |
 | GKE Deployment, Event & ReplicaSet reads | Official Kubernetes Python client (`KubernetesClusterDataSource`) + multi-project `InMemoryClusterDataSource` | Add Cloud Run-to-GKE ADC auth over VPC egress (or deploy in-cluster on GKE with Workload Identity) and MCP connectors |
 | Metrics / P95 & CVE scanner feeds | Deterministic fixtures in memory mode; live `get_metrics()` returns `cloud_monitoring_stub`, `get_cves()` returns `()`, live P95 mirrors requests | Cloud Monitoring / Managed Prometheus and Artifact Analysis / GKE Security Posture connectors |
 | GitOps PR & L2/L3 executors | In-memory PR ledger gated by `PolicyGate`; unimplemented L2/L3 execution types downgrade cleanly to `notification_only` | Authenticated Git provider PR creation + verified L2 ChatOps executors and L3 canary rollback controllers |
@@ -100,6 +102,24 @@ flowchart LR
 | `finops_pr_proposer` | `LlmAgent` (inside `SequentialAgent`) | `gemini-2.5-flash` | — | Dispatches with `BILLING,TECHNICAL` Essential Contacts categories. |
 | `secops_cve_agent` | `LlmAgent` | `gemini-2.5-pro` | — | CVE reachability/tier ranking; dispatches with `SECURITY,TECHNICAL`. |
 
+### 3.2 Hierarchy Scopes & Covered GCP Services (`cloud_resources.py`)
+
+| Scope Value (`ScopeType`) | Required Input | Project Resolution Behavior | Terraform IAM Mode |
+| :--- | :--- | :--- | :--- |
+| `single_project` *(default)* | Exactly 1 `project_id` | Evaluates only that project. | `google_project_iam_member.observer_roles` on `var.project_id`. |
+| `multi_project` | `>= 1` `project_ids` | Deduplicates and evaluates every listed project. | Adds `google_project_iam_member.multi_project_observer_roles` for every extra project in `var.target_project_ids`. |
+| `organization` | Numeric `organization_id` (optional `organizations/` prefix stripped) | Recursively queries Cloud Asset Inventory `SearchAllResources` on `organizations/{org_id}` (`asset_types=["cloudresourcemanager.googleapis.com/Project"]`, `query="state:ACTIVE"`), covering all nested folders. | Adds `google_organization_iam_member.org_observer_roles` (including `roles/resourcemanager.organizationViewer`). |
+
+| Service (`ResourceType`) | Cloud Asset Inventory Type | Least-Privilege Viewer Role | Shared Day-2 Evaluations |
+| :--- | :--- | :--- | :--- |
+| `gke` | `container.googleapis.com/Cluster` (+ Kubernetes client for Deployments) | `roles/container.viewer` | SRE triage, drift, `1.25x` P95 FinOps, CVSS/exposure/tier security scoring |
+| `cloud_sql` | `sqladmin.googleapis.com/Instance` | `roles/cloudsql.viewer` | Same 4 evaluations (e.g., connection saturation, version/`public_ip` drift, tier rightsizing, advisories/posture) |
+| `gce` | `compute.googleapis.com/Instance` | `roles/compute.viewer` | Same 4 evaluations (e.g., health probes, OS/machine-type drift, VM rightsizing, OS CVEs) |
+| `dataproc` | `dataproc.googleapis.com/Cluster` | `roles/dataproc.viewer` | Same 4 evaluations (e.g., worker readiness, image/`idle_delete_ttl` drift, idle worker rightsizing, Spark/image CVEs) |
+| `vertex_ai` | `aiplatform.googleapis.com/Endpoint` | `roles/aiplatform.viewer` | Same 4 evaluations (e.g., prediction latency/queue errors, container/replica drift, endpoint rightsizing, runtime CVEs) |
+
+*(Discovery additionally uses `roles/cloudasset.viewer`. During `multi_project` and `organization` runs, findings are evaluated and dispatched strictly **per project**, so each project's Essential Contacts receive only their own project's reports, tagged with `resource_type` and `resource_name`.)*
+
 ---
 
 ## 4. Three Canonical Operating Modes (`ExecutionMode`)
@@ -161,7 +181,8 @@ Official `google.cloud.essentialcontacts.v1.NotificationCategory` values support
 ## 6. Module Inventory & Web Interface / REST API
 
 ### 6.1 Package Layout (`gke_day2_platform/`)
-- `models.py` — Enums (`AutonomyLevel`, `ExecutionMode`, `RecommendationDisposition`, `ServiceTier`, `UserRole`, `ProcessStatus`, `RemediationStatus`), frozen dataclasses (`EssentialContact`, `PlatformSettings`, `ConsoleUser`, `ProcessRun`, `FindingRecord`, `RemediationRecord`, snapshots/findings/decisions/audit), and `TypedDict` payloads.
+- `models.py` — Enums (`ScopeType`, `ResourceType`, `AutonomyLevel`, `ExecutionMode`, `RecommendationDisposition`, `ServiceTier`, `UserRole`, `ProcessStatus`, `RemediationStatus`), frozen dataclasses (`EvaluationScope`, `CloudResourceSnapshot`, `ResourceDriftFinding`, `ResourceFinOpsRecommendation`, `PrioritizedSecurityFinding`, `EssentialContact`, `PlatformSettings`, `ConsoleUser`, `ProcessRun`, `FindingRecord`, `RemediationRecord`, snapshots/findings/decisions/audit), and `TypedDict` payloads.
+- `cloud_resources.py` — `ProjectScopeResolver` (`InMemoryProjectScopeResolver`, `GcpProjectScopeResolver`) and `CloudResourceDataSource` (`InMemoryCloudResourceDataSource`, `GcpCloudAssetDataSource`) covering `single_project`, `multi_project`, and `organization` across all 5 services.
 - `contacts.py` — `EssentialContactsResolver` protocol, `ACTION_CONTACT_CATEGORIES`, `InMemoryEssentialContactsResolver`, and `GcpEssentialContactsResolver`.
 - `guardrails.py` — `PolicyGate`, `ACTION_MIN_LEVEL`, `override_execution_mode` `ContextVar`, `Day2Audit` logging, and ADK `before_tool_callback`.
 - `store.py` — `PlatformStateStore` protocol and `InMemoryStateStore`.
@@ -191,17 +212,19 @@ Official `google.cloud.essentialcontacts.v1.NotificationCategory` values support
 | `GET /healthz` | Probe | Returns service status, `autonomy_level`, `execution_mode`, and `contacts_mode`. |
 | `GET /v1/me` | `viewer` | Returns the active `ConsoleUser` record. |
 | `GET /v1/settings` / `PATCH /v1/settings` | `viewer` / `admin` | Reads or updates active operating mode, autonomy tier, thresholds, and default project ID. |
-| `GET /v1/projects` | `viewer` | Lists visible GCP projects and known clusters. |
+| `GET /v1/scope/preview` | `viewer` | Expands `scope_type`, `project_ids`, and `organization_id` into target project IDs (enforcing non-admin project assignment). |
+| `GET /v1/projects` | `viewer` | Lists visible GCP projects and known GKE clusters. |
+| `GET /v1/resources` | `viewer` | Lists unified multi-service snapshots (`?project_id=&resource_types=&location=`). |
 | `GET /v1/projects/{project_id}/contacts` | `viewer` | Resolves effective Essential Contacts (`?categories=ALL&include_invalid=false`). |
 | `POST /v1/projects/{project_id}/contacts` | `admin` | Adds or replaces a project-local manual contact override. |
 | `DELETE /v1/projects/{project_id}/contacts/{email}` | `admin` | Removes a project-local manual contact override. |
 | `GET /v1/processes` / `POST /v1/processes` | `viewer` / `operator` | Lists runs or triggers `full_audit`, `sre_triage`, `drift_check`, `finops`, or `secops`. |
 | `POST /v1/processes/{run_id}/cancel` | `operator` | Cancels a `queued` or `running` process (`HTTP 409` otherwise). |
-| `GET /v1/reports` / `GET /v1/reports/{id}` | `viewer` | Lists (filterable by `project_id`, `disposition`, `q`) or retrieves a single report. |
+| `GET /v1/reports` / `GET /v1/reports/{id}` | `viewer` | Lists (filterable by `project_id`, `resource_type`, `disposition`, `q`) or retrieves a single report. |
 | `GET /v1/reports/{id}/export?format=md\|json` | `viewer` | Downloads a report as Markdown or JSON attachment. |
 | `POST /v1/reports/{id}/resend` | `operator` | Re-resolves project Essential Contacts and resends (`HTTP 409` in `dry_run`). |
-| `GET /v1/results` / `GET /v1/audit` | `viewer` | Returns diagnostic findings (`project_id`, `category`, `run_id` filters) and `Day2Audit` records. |
-| `GET /v1/remediations` | `viewer` | Lists tracked remediations (`project_id`, `status` filters). |
+| `GET /v1/results` / `GET /v1/audit` | `viewer` | Returns diagnostic findings (`project_id`, `resource_type`, `category`, `run_id` filters) and `Day2Audit` records. |
+| `GET /v1/remediations` | `viewer` | Lists tracked remediations (`project_id`, `resource_type`, `status` filters). |
 | `POST /v1/remediations/{id}/approve` | `operator` | Marks `human_approved = true` with actor and timestamp. |
 | `POST /v1/remediations/{id}/execute` | `operator` | Runs `dispatch_recommendation` with `{"dry_run": true\|false}` (`HTTP 409` for live call in `dry_run`). |
 | `POST /v1/remediations/{id}/reject` | `operator` | Marks remediation `rejected` with mandatory `reason`. |

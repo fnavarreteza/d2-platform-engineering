@@ -12,6 +12,7 @@ from absl import logging
 from kubernetes import client as k8s_client
 from kubernetes import config as k8s_config
 
+from gke_day2_platform import cloud_resources
 from gke_day2_platform import contacts
 from gke_day2_platform import guardrails
 from gke_day2_platform import models
@@ -291,6 +292,10 @@ class GkeDay2Toolset:
       admin_notifier: AdminNotifier | None = None,
       contacts_resolver: contacts.EssentialContactsResolver | None = None,
       default_project_id: str = models.DEFAULT_PROJECT_ID,
+      resource_data_source: (
+          cloud_resources.CloudResourceDataSource | None
+      ) = None,
+      scope_resolver: cloud_resources.ProjectScopeResolver | None = None,
   ) -> None:
     self.data_source = data_source
     self.policy_gate = policy_gate
@@ -300,9 +305,406 @@ class GkeDay2Toolset:
     self.contacts_resolver: contacts.EssentialContactsResolver = (
         contacts_resolver or contacts.InMemoryEssentialContactsResolver()
     )
+    self.resource_data_source: cloud_resources.CloudResourceDataSource = (
+        resource_data_source
+        or cloud_resources.InMemoryCloudResourceDataSource()
+    )
+    self.scope_resolver: cloud_resources.ProjectScopeResolver = (
+        scope_resolver or cloud_resources.InMemoryProjectScopeResolver()
+    )
     self.default_project_id = default_project_id
     self.proposed_prs: list[models.PrProposalDict] = []
     self.admin_reports: list[models.AdminReportDict] = []
+
+  def _gke_snapshots_as_resources(
+      self, project_id: str, cluster_name: str = '', namespace: str = ''
+  ) -> tuple[models.CloudResourceSnapshot, ...]:
+    clusters: tuple[str, ...]
+    if cluster_name:
+      clusters = (cluster_name,)
+    elif isinstance(self.data_source, InMemoryClusterDataSource):
+      clusters = self.data_source.list_project_clusters().get(project_id, ())
+    else:
+      return ()
+    results: list[models.CloudResourceSnapshot] = []
+    for cluster in clusters:
+      for dep in self.data_source.get_deployments(cluster, namespace):
+        if dep.project_id != project_id:
+          continue
+        results.append(
+            models.CloudResourceSnapshot(
+                project_id=dep.project_id,
+                resource_type=models.ResourceType.GKE,
+                location=f'{dep.cluster}/{dep.namespace}',
+                name=dep.name,
+                tier=dep.tier,
+                state=(
+                    'RUNNING'
+                    if dep.replicas_ready >= dep.replicas_desired
+                    else 'DEGRADED'
+                ),
+                version=dep.image,
+                capacity_units=dep.replicas_desired,
+                ready_units=dep.replicas_ready,
+                cpu_provisioned_millicores=dep.cpu_request_millicores,
+                cpu_p95_millicores=dep.cpu_p95_millicores,
+                memory_provisioned_mib=dep.memory_request_mib,
+                memory_p95_mib=dep.memory_p95_mib,
+                config=(('cluster', dep.cluster), ('namespace', dep.namespace)),
+                labels=dep.labels,
+            )
+        )
+    return tuple(results)
+
+  def _gke_cves_as_findings(
+      self, project_id: str, cluster_name: str = '', namespace: str = ''
+  ) -> tuple[models.RawSecurityFinding, ...]:
+    clusters: tuple[str, ...]
+    if cluster_name:
+      clusters = (cluster_name,)
+    elif isinstance(self.data_source, InMemoryClusterDataSource):
+      clusters = self.data_source.list_project_clusters().get(project_id, ())
+    else:
+      return ()
+    findings: list[models.RawSecurityFinding] = []
+    for cluster in clusters:
+      for item in self.data_source.get_cves(cluster, namespace):
+        if item['project_id'] != project_id:
+          continue
+        findings.append({
+            'project_id': item['project_id'],
+            'resource_type': models.ResourceType.GKE.value,
+            'location': f"{item['cluster']}/{item['namespace']}",
+            'resource_name': item['deployment'],
+            'finding_id': item['cve_id'],
+            'tier': item['tier'],
+            'cvss_score': item['cvss_score'],
+            'internet_exposed': item['internet_exposed'],
+            'fix_available': item['fix_available'],
+            'summary': (
+                f"Container vulnerability {item['cve_id']} on "
+                f"{item['deployment']}."
+            ),
+        })
+    return tuple(findings)
+
+  def get_unified_resources(
+      self,
+      project_id: str,
+      resource_types: tuple[models.ResourceType, ...] = (
+          models.ALL_RESOURCE_TYPES
+      ),
+      location: str = '',
+      cluster_name: str = '',
+      namespace: str = '',
+  ) -> tuple[models.CloudResourceSnapshot, ...]:
+    """Returns snapshots across GKE, Cloud SQL, GCE, Dataproc, and Vertex AI."""
+    items: list[models.CloudResourceSnapshot] = []
+    if models.ResourceType.GKE in resource_types:
+      items.extend(
+          self._gke_snapshots_as_resources(project_id, cluster_name, namespace)
+      )
+    non_gke = tuple(rt for rt in resource_types if rt != models.ResourceType.GKE)
+    if non_gke:
+      items.extend(
+          self.resource_data_source.get_resources(
+              project_id=project_id, resource_types=non_gke, location=location
+          )
+      )
+    return tuple(items)
+
+  def resolve_scope_projects(
+      self,
+      scope_type: str = 'single_project',
+      project_ids_csv: str = '',
+      organization_id: str = '',
+  ) -> models.ScopeResolutionReport:
+    """Expands single_project, multi_project, or organization to project IDs."""
+    parsed_type = models.ScopeType(scope_type)
+    raw_ids = tuple(p.strip() for p in project_ids_csv.split(',') if p.strip())
+    if parsed_type == models.ScopeType.SINGLE_PROJECT and not raw_ids:
+      raw_ids = (self.default_project_id,)
+    scope = models.EvaluationScope(
+        scope_type=parsed_type,
+        project_ids=raw_ids,
+        organization_id=organization_id,
+    )
+    resolved = self.scope_resolver.resolve_projects(scope)
+    return {
+        'scope_type': parsed_type.value,
+        'organization_id': cloud_resources.normalize_organization_id(
+            organization_id
+        ),
+        'project_count': len(resolved),
+        'project_ids': resolved,
+    }
+
+  def list_cloud_resources(
+      self,
+      project_id: str = '',
+      resource_types_csv: str = '',
+      location: str = '',
+  ) -> models.CloudResourceListReport:
+    """Lists GKE, Cloud SQL, GCE, Dataproc, and Vertex AI resources."""
+    resolved_project = project_id.strip() or self.default_project_id
+    res_types = cloud_resources.parse_resource_types(
+        resource_types_csv.split(',') if resource_types_csv.strip() else None
+    )
+    snapshots = self.get_unified_resources(
+        project_id=resolved_project,
+        resource_types=res_types,
+        location=location,
+    )
+    return {
+        'project_id': resolved_project,
+        'resource_types': tuple(rt.value for rt in res_types),
+        'count': len(snapshots),
+        'resources': [_snapshot_to_dict(s) for s in snapshots],
+    }
+
+  def detect_resource_drift(
+      self,
+      project_id: str,
+      resource_type: str,
+      desired_specs_json: str,
+      location: str = '',
+  ) -> models.ResourceDriftReport:
+    """Compares desired JSON specs against live GCP resource snapshots."""
+    res_type = models.ResourceType(resource_type)
+    desired_items = json.loads(desired_specs_json)
+    live_by_name = {
+        r.name: r
+        for r in self.get_unified_resources(
+            project_id=project_id,
+            resource_types=(res_type,),
+            location=location,
+        )
+    }
+    findings: list[models.ResourceDriftFinding] = []
+    for item in desired_items:
+      name = str(item['name'])
+      live = live_by_name.get(name)
+      if live is None:
+        findings.append(
+            models.ResourceDriftFinding(
+                project_id=project_id,
+                resource_type=res_type,
+                location=location or 'any',
+                resource_name=name,
+                field='resource',
+                desired_value='present',
+                live_value='missing',
+                severity='high',
+            )
+        )
+        continue
+      if 'version' in item and str(item['version']) != live.version:
+        findings.append(
+            models.ResourceDriftFinding(
+                project_id=project_id,
+                resource_type=res_type,
+                location=live.location,
+                resource_name=name,
+                field='version',
+                desired_value=str(item['version']),
+                live_value=live.version,
+                severity='high',
+            )
+        )
+      if (
+          'capacity_units' in item
+          and int(item['capacity_units']) != live.capacity_units
+      ):
+        findings.append(
+            models.ResourceDriftFinding(
+                project_id=project_id,
+                resource_type=res_type,
+                location=live.location,
+                resource_name=name,
+                field='capacity_units',
+                desired_value=str(item['capacity_units']),
+                live_value=str(live.capacity_units),
+                severity='medium',
+            )
+        )
+      live_cfg = dict(live.config)
+      for key, desired_val in dict(item.get('config') or {}).items():
+        live_val = live_cfg.get(str(key), 'unset')
+        if str(desired_val) != str(live_val):
+          findings.append(
+              models.ResourceDriftFinding(
+                  project_id=project_id,
+                  resource_type=res_type,
+                  location=live.location,
+                  resource_name=name,
+                  field=f'config.{key}',
+                  desired_value=str(desired_val),
+                  live_value=str(live_val),
+                  severity='high' if key == 'public_ip' else 'medium',
+              )
+          )
+    return {
+        'project_id': project_id,
+        'resource_type': res_type.value,
+        'location': location or 'all',
+        'drift_count': len(findings),
+        'findings': [_resource_finding_to_dict(f) for f in findings],
+    }
+
+  def query_resource_metrics(
+      self,
+      project_id: str,
+      resource_type: str,
+      location: str,
+      resource_name: str,
+  ) -> JsonDict:
+    """Queries latency, error rate, and saturation for any supported service."""
+    res_type = models.ResourceType(resource_type)
+    if res_type == models.ResourceType.GKE and '/' in location:
+      cluster, namespace = location.split('/', 1)
+      metrics = self.data_source.get_metrics(cluster, namespace, resource_name)
+      return {
+          **metrics,
+          'project_id': project_id,
+          'resource_type': res_type.value,
+          'error_rate': metrics.get('http_5xx_rate', 0.0),
+      }
+    return self.resource_data_source.get_resource_metrics(
+        project_id, res_type, location, resource_name
+    )
+
+  def query_resource_logs(
+      self,
+      project_id: str,
+      resource_type: str,
+      location: str,
+      resource_name: str,
+  ) -> dict[str, object]:
+    """Fetches warning/error log snippets for any supported GCP service."""
+    res_type = models.ResourceType(resource_type)
+    if res_type == models.ResourceType.GKE and '/' in location:
+      cluster, namespace = location.split('/', 1)
+      lines = self.data_source.get_recent_logs(
+          cluster, namespace, resource_name
+      )
+    else:
+      lines = self.resource_data_source.get_resource_logs(
+          project_id, res_type, location, resource_name
+      )
+    return {
+        'project_id': project_id,
+        'resource_type': res_type.value,
+        'location': location,
+        'resource_name': resource_name,
+        'log_lines': list(lines),
+    }
+
+  def evaluate_scope_finops(
+      self,
+      scope_type: str = 'single_project',
+      project_ids_csv: str = '',
+      organization_id: str = '',
+      resource_types_csv: str = '',
+  ) -> models.ScopeFinOpsReport:
+    """Runs 1.25x P95 rightsizing evaluation across scoped projects/services."""
+    scope_report = self.resolve_scope_projects(
+        scope_type=scope_type,
+        project_ids_csv=project_ids_csv,
+        organization_id=organization_id,
+    )
+    res_types = cloud_resources.parse_resource_types(
+        resource_types_csv.split(',') if resource_types_csv.strip() else None
+    )
+    recs: list[models.ResourceFinOpsRecommendation] = []
+    for project_id in scope_report['project_ids']:
+      for snap in self.get_unified_resources(project_id, res_types):
+        computed = _compute_rightsizing_totals(
+            units=snap.capacity_units,
+            cpu_req=snap.cpu_provisioned_millicores,
+            cpu_p95=snap.cpu_p95_millicores,
+            mem_req=snap.memory_provisioned_mib,
+            mem_p95=snap.memory_p95_mib,
+        )
+        if computed is None:
+          continue
+        cur_cpu, rec_cpu, cur_mem, rec_mem, cpu_pct, mem_pct = computed
+        recs.append(
+            models.ResourceFinOpsRecommendation(
+                project_id=snap.project_id,
+                resource_type=snap.resource_type,
+                location=snap.location,
+                resource_name=snap.name,
+                tier=snap.tier,
+                current_cpu_millicores=cur_cpu,
+                recommended_cpu_millicores=rec_cpu,
+                current_memory_mib=cur_mem,
+                recommended_memory_mib=rec_mem,
+                estimated_cpu_savings_pct=cpu_pct,
+                estimated_memory_savings_pct=mem_pct,
+            )
+        )
+    return {
+        'project_ids': scope_report['project_ids'],
+        'resource_types': tuple(rt.value for rt in res_types),
+        'recommendation_count': len(recs),
+        'recommendations': [_resource_finding_to_dict(r) for r in recs],
+    }
+
+  def evaluate_scope_security(
+      self,
+      scope_type: str = 'single_project',
+      project_ids_csv: str = '',
+      organization_id: str = '',
+      resource_types_csv: str = '',
+  ) -> models.ScopeSecurityReport:
+    """Prioritizes CVEs/posture findings across scoped projects and services."""
+    scope_report = self.resolve_scope_projects(
+        scope_type=scope_type,
+        project_ids_csv=project_ids_csv,
+        organization_id=organization_id,
+    )
+    res_types = cloud_resources.parse_resource_types(
+        resource_types_csv.split(',') if resource_types_csv.strip() else None
+    )
+    prioritized: list[models.PrioritizedSecurityFinding] = []
+    for project_id in scope_report['project_ids']:
+      raw_items: list[models.RawSecurityFinding] = []
+      if models.ResourceType.GKE in res_types:
+        raw_items.extend(self._gke_cves_as_findings(project_id))
+      non_gke = tuple(rt for rt in res_types if rt != models.ResourceType.GKE)
+      if non_gke:
+        raw_items.extend(
+            self.resource_data_source.get_security_findings(project_id, non_gke)
+        )
+      for item in raw_items:
+        tier = models.ServiceTier(item['tier'])
+        cvss = float(item['cvss_score'])
+        exposed = bool(item['internet_exposed'])
+        fix_avail = bool(item['fix_available'])
+        prioritized.append(
+            models.PrioritizedSecurityFinding(
+                project_id=item['project_id'],
+                resource_type=models.ResourceType(item['resource_type']),
+                location=item['location'],
+                resource_name=item['resource_name'],
+                finding_id=item['finding_id'],
+                tier=tier,
+                cvss_score=cvss,
+                internet_exposed=exposed,
+                fix_available=fix_avail,
+                priority_score=_compute_security_priority(
+                    cvss, tier, exposed, fix_avail
+                ),
+                summary=item['summary'],
+            )
+        )
+    prioritized.sort(key=lambda f: f.priority_score, reverse=True)
+    return {
+        'project_ids': scope_report['project_ids'],
+        'resource_types': tuple(rt.value for rt in res_types),
+        'finding_count': len(prioritized),
+        'findings': [_resource_finding_to_dict(f) for f in prioritized],
+    }
 
   def list_gke_deployments(
       self, cluster_name: str, namespace: str = ''
@@ -443,43 +845,29 @@ class GkeDay2Toolset:
     snapshots = self.data_source.get_deployments(cluster_name, namespace)
     recommendations: list[models.FinOpsRecommendation] = []
     for s in snapshots:
-      if (
-          s.replicas_desired <= 0
-          or s.cpu_request_millicores <= 0
-          or s.memory_request_mib <= 0
-      ):
+      computed = _compute_rightsizing_totals(
+          units=s.replicas_desired,
+          cpu_req=s.cpu_request_millicores,
+          cpu_p95=s.cpu_p95_millicores,
+          mem_req=s.memory_request_mib,
+          mem_p95=s.memory_p95_mib,
+      )
+      if computed is None:
         continue
-      target_cpu = max(100, int(s.cpu_p95_millicores * _FINOPS_SAFETY_HEADROOM))
-      target_mem = max(128, int(s.memory_p95_mib * _FINOPS_SAFETY_HEADROOM))
-      cpu_savings = (
-          (s.cpu_request_millicores - target_cpu)
-          / float(s.cpu_request_millicores)
-          * 100.0
+      cur_cpu, rec_cpu, cur_mem, rec_mem, cpu_pct, mem_pct = computed
+      recommendations.append(
+          models.FinOpsRecommendation(
+              cluster=s.cluster,
+              namespace=s.namespace,
+              deployment=s.name,
+              current_cpu_millicores=cur_cpu,
+              recommended_cpu_millicores=rec_cpu,
+              current_memory_mib=cur_mem,
+              recommended_memory_mib=rec_mem,
+              estimated_cpu_savings_pct=cpu_pct,
+              estimated_memory_savings_pct=mem_pct,
+          )
       )
-      mem_savings = (
-          (s.memory_request_mib - target_mem)
-          / float(s.memory_request_mib)
-          * 100.0
-      )
-      if (
-          cpu_savings >= _FINOPS_MIN_SAVINGS_PCT
-          or mem_savings >= _FINOPS_MIN_SAVINGS_PCT
-      ):
-        recommendations.append(
-            models.FinOpsRecommendation(
-                cluster=s.cluster,
-                namespace=s.namespace,
-                deployment=s.name,
-                current_cpu_millicores=(
-                    s.cpu_request_millicores * s.replicas_desired
-                ),
-                recommended_cpu_millicores=target_cpu * s.replicas_desired,
-                current_memory_mib=s.memory_request_mib * s.replicas_desired,
-                recommended_memory_mib=target_mem * s.replicas_desired,
-                estimated_cpu_savings_pct=round(max(0.0, cpu_savings), 1),
-                estimated_memory_savings_pct=round(max(0.0, mem_savings), 1),
-            )
-        )
     return {
         'cluster': cluster_name,
         'namespace': namespace or 'all',
@@ -498,10 +886,7 @@ class GkeDay2Toolset:
       cvss = float(item['cvss_score'])
       exposed = bool(item['internet_exposed'])
       fix_avail = bool(item['fix_available'])
-      tier_bonus = 3.0 if tier == models.ServiceTier.TIER_0 else 1.5
-      exposure_bonus = 2.5 if exposed else 0.0
-      fix_bonus = 1.0 if fix_avail else 0.0
-      score = round(cvss + tier_bonus + exposure_bonus + fix_bonus, 2)
+      score = _compute_security_priority(cvss, tier, exposed, fix_avail)
       prioritized.append(
           models.CveFinding(
               cve_id=item['cve_id'],
@@ -589,6 +974,8 @@ class GkeDay2Toolset:
       reason: str,
       summary: str,
       project_id: str = '',
+      resource_type: str = 'gke',
+      resource_name: str = '',
       categories_csv: str = '',
       recommended_patch_yaml: str = '',
       recipients_csv: str = '',
@@ -643,6 +1030,8 @@ class GkeDay2Toolset:
             datetime.timezone.utc
         ).isoformat(),
         'project_id': resolved_project,
+        'resource_type': models.ResourceType(resource_type).value,
+        'resource_name': resource_name,
         'recommendation_id': recommendation_id,
         'action_type': action_type,
         'service_tier': service_tier,
@@ -685,6 +1074,8 @@ class GkeDay2Toolset:
       confidence: float,
       summary: str,
       project_id: str = '',
+      resource_type: str = 'gke',
+      resource_name: str = '',
       categories_csv: str = '',
       repo: str = 'example-org/gitops-gke',
       branch: str = 'day2/automated-remediation',
@@ -715,6 +1106,8 @@ class GkeDay2Toolset:
           reason=decision.reason,
           summary=summary,
           project_id=resolved_project,
+          resource_type=resource_type,
+          resource_name=resource_name,
           categories_csv=categories_csv,
           recommended_patch_yaml=recommended_patch_yaml,
           recipients_csv=recipients_csv,
@@ -727,6 +1120,8 @@ class GkeDay2Toolset:
       return {
           'recommendation_id': recommendation_id,
           'project_id': resolved_project,
+          'resource_type': models.ResourceType(resource_type).value,
+          'resource_name': resource_name,
           'disposition': decision.disposition.value,
           'executed': False,
           'notified': False,
@@ -753,6 +1148,8 @@ class GkeDay2Toolset:
       return {
           'recommendation_id': recommendation_id,
           'project_id': resolved_project,
+          'resource_type': models.ResourceType(resource_type).value,
+          'resource_name': resource_name,
           'disposition': decision.disposition.value,
           'executed': pr_result.get('status') == 'pr_proposed',
           'notified': False,
@@ -780,6 +1177,8 @@ class GkeDay2Toolset:
         reason=reason,
         summary=summary,
         project_id=resolved_project,
+        resource_type=resource_type,
+        resource_name=resource_name,
         categories_csv=categories_csv,
         recommended_patch_yaml=recommended_patch_yaml,
         recipients_csv=recipients_csv,
@@ -791,6 +1190,8 @@ class GkeDay2Toolset:
     return {
         'recommendation_id': recommendation_id,
         'project_id': resolved_project,
+        'resource_type': models.ResourceType(resource_type).value,
+        'resource_name': resource_name,
         'disposition': models.RecommendationDisposition.NOTIFICATION_ONLY.value,
         'executed': False,
         'notified': report['delivery_status'] == 'sent',
@@ -800,6 +1201,61 @@ class GkeDay2Toolset:
         ),
         'admin_report': report,
     }
+
+
+def _compute_rightsizing_totals(
+    *,
+    units: int,
+    cpu_req: int,
+    cpu_p95: int,
+    mem_req: int,
+    mem_p95: int,
+) -> tuple[int, int, int, int, float, float] | None:
+  """Computes total provisioned vs. 1.25x P95 CPU/memory when savings >= 15%."""
+  if units <= 0 or cpu_req <= 0 or mem_req <= 0:
+    return None
+  target_cpu = max(100, int(cpu_p95 * _FINOPS_SAFETY_HEADROOM))
+  target_mem = max(128, int(mem_p95 * _FINOPS_SAFETY_HEADROOM))
+  cpu_savings = (cpu_req - target_cpu) / float(cpu_req) * 100.0
+  mem_savings = (mem_req - target_mem) / float(mem_req) * 100.0
+  if (
+      cpu_savings < _FINOPS_MIN_SAVINGS_PCT
+      and mem_savings < _FINOPS_MIN_SAVINGS_PCT
+  ):
+    return None
+  return (
+      cpu_req * units,
+      target_cpu * units,
+      mem_req * units,
+      target_mem * units,
+      round(max(0.0, cpu_savings), 1),
+      round(max(0.0, mem_savings), 1),
+  )
+
+
+def _compute_security_priority(
+    cvss: float, tier: models.ServiceTier, exposed: bool, fix_avail: bool
+) -> float:
+  """Composite remediation priority score shared across all GCP services."""
+  tier_bonus = 3.0 if tier == models.ServiceTier.TIER_0 else 1.5
+  exposure_bonus = 2.5 if exposed else 0.0
+  fix_bonus = 1.0 if fix_avail else 0.0
+  return round(cvss + tier_bonus + exposure_bonus + fix_bonus, 2)
+
+
+def _snapshot_to_dict(snap: models.CloudResourceSnapshot) -> dict[str, object]:
+  raw = dataclasses.asdict(snap)
+  raw['resource_type'] = snap.resource_type.value
+  raw['tier'] = snap.tier.value
+  return raw
+
+
+def _resource_finding_to_dict(record: object) -> dict[str, object]:
+  raw = dataclasses.asdict(record)  # type: ignore[arg-type]
+  for key in ('resource_type', 'tier'):
+    if key in raw and hasattr(raw[key], 'value'):
+      raw[key] = raw[key].value
+  return raw
 
 
 def _parse_cpu_millicores(raw: str) -> int:

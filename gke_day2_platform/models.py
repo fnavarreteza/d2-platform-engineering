@@ -1,4 +1,4 @@
-"""Typed domain models for the GKE Day-2 agentic engineering platform."""
+"""Typed domain models for the multi-service GCP Day-2 agentic platform."""
 
 from __future__ import annotations
 
@@ -8,10 +8,38 @@ import enum
 from typing import TypedDict
 
 DEFAULT_PROJECT_ID = 'example-platform-pilot'
+DEFAULT_ORGANIZATION_ID = '123456789012'
+
+
+class ScopeType(str, enum.Enum):
+  """Target Google Cloud hierarchy scope for Day-2 evaluations."""
+
+  SINGLE_PROJECT = 'single_project'
+  MULTI_PROJECT = 'multi_project'
+  ORGANIZATION = 'organization'
+
+
+class ResourceType(str, enum.Enum):
+  """Supported Google Cloud workload/service platforms for Day-2 evaluation."""
+
+  GKE = 'gke'
+  CLOUD_SQL = 'cloud_sql'
+  GCE = 'gce'
+  DATAPROC = 'dataproc'
+  VERTEX_AI = 'vertex_ai'
+
+
+ALL_RESOURCE_TYPES: tuple[ResourceType, ...] = (
+    ResourceType.GKE,
+    ResourceType.CLOUD_SQL,
+    ResourceType.GCE,
+    ResourceType.DATAPROC,
+    ResourceType.VERTEX_AI,
+)
 
 
 class RawCveInput(TypedDict):
-  """Input CVE record returned by a container vulnerability scanner."""
+  """Input CVE or security finding record for a workload/resource."""
 
   project_id: str
   cve_id: str
@@ -24,6 +52,21 @@ class RawCveInput(TypedDict):
   fix_available: bool
 
 
+class RawSecurityFinding(TypedDict):
+  """Normalized vulnerability/posture record across all GCP resource types."""
+
+  project_id: str
+  resource_type: str
+  location: str
+  resource_name: str
+  finding_id: str
+  tier: str
+  cvss_score: float
+  internet_exposed: bool
+  fix_available: bool
+  summary: str
+
+
 class DeploymentListReport(TypedDict):
   """JSON-serializable report of live GKE Deployments."""
 
@@ -33,11 +76,39 @@ class DeploymentListReport(TypedDict):
   deployments: Sequence[Mapping[str, object]]
 
 
+class CloudResourceListReport(TypedDict):
+  """JSON-serializable report of multi-service GCP resources for a project."""
+
+  project_id: str
+  resource_types: tuple[str, ...]
+  count: int
+  resources: Sequence[Mapping[str, object]]
+
+
+class ScopeResolutionReport(TypedDict):
+  """JSON-serializable result of expanding an evaluation scope to projects."""
+
+  scope_type: str
+  organization_id: str
+  project_count: int
+  project_ids: tuple[str, ...]
+
+
 class DriftReport(TypedDict):
   """JSON-serializable configuration drift report."""
 
   cluster: str
   namespace: str
+  drift_count: int
+  findings: Sequence[Mapping[str, object]]
+
+
+class ResourceDriftReport(TypedDict):
+  """JSON-serializable configuration drift report for any GCP resource type."""
+
+  project_id: str
+  resource_type: str
+  location: str
   drift_count: int
   findings: Sequence[Mapping[str, object]]
 
@@ -51,6 +122,15 @@ class FinOpsReport(TypedDict):
   recommendations: Sequence[Mapping[str, object]]
 
 
+class ScopeFinOpsReport(TypedDict):
+  """JSON-serializable FinOps rightsizing report across projects and services."""
+
+  project_ids: tuple[str, ...]
+  resource_types: tuple[str, ...]
+  recommendation_count: int
+  recommendations: Sequence[Mapping[str, object]]
+
+
 class CveReport(TypedDict):
   """JSON-serializable prioritized CVE report."""
 
@@ -58,6 +138,15 @@ class CveReport(TypedDict):
   namespace: str
   cve_count: int
   cves: Sequence[Mapping[str, object]]
+
+
+class ScopeSecurityReport(TypedDict):
+  """JSON-serializable prioritized security report across projects/services."""
+
+  project_ids: tuple[str, ...]
+  resource_types: tuple[str, ...]
+  finding_count: int
+  findings: Sequence[Mapping[str, object]]
 
 
 class ProjectContactsReport(TypedDict):
@@ -97,6 +186,8 @@ class AdminReportDict(TypedDict):
   report_id: str
   timestamp_utc: str
   project_id: str
+  resource_type: str
+  resource_name: str
   recommendation_id: str
   action_type: str
   service_tier: str
@@ -116,6 +207,8 @@ class RecommendationDispatchDict(TypedDict, total=False):
 
   recommendation_id: str
   project_id: str
+  resource_type: str
+  resource_name: str
   disposition: str
   executed: bool
   notified: bool
@@ -126,14 +219,7 @@ class RecommendationDispatchDict(TypedDict, total=False):
 
 
 class AutonomyLevel(enum.IntEnum):
-  """Bounded autonomy tiers controlling what agents may execute.
-
-  Attributes:
-    L0_OBSERVER: Read-only inventory, telemetry correlation, and triage.
-    L1_PR_COPILOT: Propose validated GitOps Pull Requests; human merge required.
-    L2_ASSISTED: Execute bounded reversible actions after explicit approval.
-    L3_BOUNDED: Policy-approved low-risk remediation with blast-radius caps.
-  """
+  """Bounded autonomy tiers controlling what agents may execute."""
 
   L0_OBSERVER = 0
   L1_PR_COPILOT = 1
@@ -142,14 +228,7 @@ class AutonomyLevel(enum.IntEnum):
 
 
 class ExecutionMode(str, enum.Enum):
-  """Operating modes controlling simulation, reporting, and execution.
-
-  Attributes:
-    DRY_RUN: Simulate checks and resolve contacts; never mutate or send reports.
-    NOTIFICATION_ONLY: Never mutate or open PRs; deliver reports to contacts.
-    AUTOMATIC: Execute when PolicyGate, confidence, and tier allow; otherwise
-      downgrade to notification_only and deliver a report.
-  """
+  """Operating modes controlling simulation, reporting, and execution."""
 
   DRY_RUN = 'dry_run'
   NOTIFICATION_ONLY = 'notification_only'
@@ -165,7 +244,7 @@ class RecommendationDisposition(str, enum.Enum):
 
 
 class ServiceTier(str, enum.Enum):
-  """Business criticality tier of a GKE workload."""
+  """Business criticality tier of a cloud workload or resource."""
 
   TIER_0 = 'tier-0'
   TIER_1 = 'tier-1'
@@ -202,6 +281,84 @@ class RemediationStatus(str, enum.Enum):
 
 
 @dataclasses.dataclass(frozen=True)
+class EvaluationScope:
+  """Canonical selector for one project, multiple projects, or an org."""
+
+  scope_type: ScopeType = ScopeType.SINGLE_PROJECT
+  project_ids: tuple[str, ...] = (DEFAULT_PROJECT_ID,)
+  organization_id: str = ''
+
+
+@dataclasses.dataclass(frozen=True)
+class CloudResourceSnapshot:
+  """Unified snapshot across GKE, Cloud SQL, GCE, Dataproc, and Vertex AI."""
+
+  project_id: str
+  resource_type: ResourceType
+  location: str
+  name: str
+  tier: ServiceTier
+  state: str
+  version: str
+  capacity_units: int
+  ready_units: int
+  cpu_provisioned_millicores: int
+  cpu_p95_millicores: int
+  memory_provisioned_mib: int
+  memory_p95_mib: int
+  config: tuple[tuple[str, str], ...] = ()
+  labels: tuple[tuple[str, str], ...] = ()
+
+
+@dataclasses.dataclass(frozen=True)
+class ResourceDriftFinding:
+  """Configuration drift detected between desired spec and a live resource."""
+
+  project_id: str
+  resource_type: ResourceType
+  location: str
+  resource_name: str
+  field: str
+  desired_value: str
+  live_value: str
+  severity: str
+
+
+@dataclasses.dataclass(frozen=True)
+class ResourceFinOpsRecommendation:
+  """Rightsizing recommendation for any supported over-provisioned resource."""
+
+  project_id: str
+  resource_type: ResourceType
+  location: str
+  resource_name: str
+  tier: ServiceTier
+  current_cpu_millicores: int
+  recommended_cpu_millicores: int
+  current_memory_mib: int
+  recommended_memory_mib: int
+  estimated_cpu_savings_pct: float
+  estimated_memory_savings_pct: float
+
+
+@dataclasses.dataclass(frozen=True)
+class PrioritizedSecurityFinding:
+  """Security/CVE finding scored by CVSS, reachability, fix, and tier."""
+
+  project_id: str
+  resource_type: ResourceType
+  location: str
+  resource_name: str
+  finding_id: str
+  tier: ServiceTier
+  cvss_score: float
+  internet_exposed: bool
+  fix_available: bool
+  priority_score: float
+  summary: str
+
+
+@dataclasses.dataclass(frozen=True)
 class EssentialContact:
   """Resolved notification contact for a Google Cloud project."""
 
@@ -216,14 +373,19 @@ class EssentialContact:
 
 @dataclasses.dataclass(frozen=True)
 class PlatformSettings:
-  """Mutable runtime governance configuration exposed via setup API and UI."""
+  """Mutable runtime governance, scope, and service selection settings."""
 
   autonomy_level: AutonomyLevel
   execution_mode: ExecutionMode
   max_blast_radius_ratio: float
   min_confidence: float
+  scope_type: ScopeType
+  target_project_ids: tuple[str, ...]
+  organization_id: str
+  enabled_resource_types: tuple[ResourceType, ...]
   default_project_id: str
   contacts_mode: str
+  inventory_mode: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -240,10 +402,13 @@ class ConsoleUser:
 
 @dataclasses.dataclass(frozen=True)
 class ProcessRun:
-  """Execution record for a manually or externally triggered Day-2 workflow."""
+  """Execution record for a triggered Day-2 workflow across a scope."""
 
   run_id: str
-  project_id: str
+  scope_type: ScopeType
+  target_project_ids: tuple[str, ...]
+  organization_id: str
+  resource_types: tuple[ResourceType, ...]
   cluster_name: str
   workflow: str
   execution_mode: ExecutionMode
@@ -263,9 +428,9 @@ class FindingRecord:
   finding_id: str
   run_id: str
   project_id: str
-  cluster_name: str
-  namespace: str
-  deployment: str
+  resource_type: ResourceType
+  location: str
+  resource_name: str
   category: str
   severity: str
   summary: str
@@ -279,9 +444,9 @@ class RemediationRecord:
   remediation_id: str
   run_id: str
   project_id: str
-  cluster_name: str
-  namespace: str
-  deployment: str
+  resource_type: ResourceType
+  location: str
+  resource_name: str
   action_type: str
   service_tier: ServiceTier
   target_ratio: float

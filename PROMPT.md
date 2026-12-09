@@ -1,6 +1,6 @@
 # Build Prompt: GKE Day-2 Agentic Engineering Platform (Gemini + Google ADK)
 
-Use the prompt below verbatim (replacing the bracketed placeholders in **Target Defaults**) with Gemini or an AI coding agent to recreate the complete, standalone **GKE Day-2 Agentic Engineering Platform** (`v0.2.0`), including per-project **Google Cloud Essential Contacts** report delivery, **three operating modes** (`dry_run`, `notification_only`, `automatic`), and the **role-gated management web interface**.
+Use the prompt below verbatim (replacing the bracketed placeholders in **Target Defaults**) with Gemini or an AI coding agent to recreate the complete, standalone **GCP Day-2 Agentic Engineering Platform** (`v0.3.0`), supporting **single-project, multi-project, or full Google Cloud organization** scopes, unified evaluations across **GKE, Cloud SQL, GCE, Dataproc, and Vertex AI**, per-project **Google Cloud Essential Contacts** report delivery, **three operating modes** (`dry_run`, `notification_only`, `automatic`), and the **role-gated management web interface**.
 
 ---
 
@@ -8,10 +8,13 @@ Use the prompt below verbatim (replacing the bracketed placeholders in **Target 
 You are a Staff Platform Engineer and AI Systems Architect. Build a standalone,
 brownfield-first **GKE Day-2 Agentic Engineering Platform** using **Python
 3.12**, **Gemini**, **Google Agent Development Kit (ADK)**, **Google Cloud
-Essential Contacts v1**, **FastAPI**, **Open Policy Agent (OPA / Rego)**,
-**Terraform**, and **Google Cloud Run v2**.
+Asset Inventory v1**, **Google Cloud Essential Contacts v1**, **FastAPI**,
+**Open Policy Agent (OPA / Rego)**, **Terraform**, and **Google Cloud Run v2**.
 
-The platform overlays existing GKE deployments without rewriting applications or
+The platform overlays existing **GKE**, **Cloud SQL**, **GCE**, **Dataproc**,
+and **Vertex AI** deployments across a **single project** (`single_project`),
+an explicit list of **multiple projects** (`multi_project`), or an **entire
+Google Cloud organization** (`organization`) without rewriting applications or
 replacing Day-1 IaC/CI/CD pipelines. It operates under strict **Bounded Autonomy
 (L0–L3)** with three explicit operating modes (**Dry Run**, **Notification Only
 / Report**, and **Automatic**), delivers per-project reports to verified
@@ -43,10 +46,13 @@ behind `INGRESS_TRAFFIC_INTERNAL_ONLY` VPCs):
 .
 ├── README.md
 ├── requirements.txt
+├── .gcloudignore
+├── .dockerignore
 ├── .gitignore
 ├── gke_day2_platform/
 │   ├── __init__.py
 │   ├── models.py
+│   ├── cloud_resources.py
 │   ├── contacts.py
 │   ├── guardrails.py
 │   ├── store.py
@@ -66,6 +72,7 @@ behind `INGRESS_TRAFFIC_INTERNAL_ONLY` VPCs):
 │   └── terraform.tfvars.example
 ├── pipelines/
 │   ├── Dockerfile
+│   ├── cloudbuild-build.yaml
 │   ├── cloudbuild-deploy.yaml
 │   └── cloudbuild-day2-audit.yaml
 ├── .github/
@@ -132,6 +139,45 @@ Use `from __future__ import annotations`, strict type hints, immutable
   `delivery_status` [`simulated_dry_run` | `sent` | `no_contacts_found`], and
   resolved `recipients`), and `RecommendationDispatchDict` (including
   `project_id` and `notified`).
+
+- Scope & multi-service types:
+  - `ScopeType(str, enum.Enum)`: `SINGLE_PROJECT = "single_project"`,
+    `MULTI_PROJECT = "multi_project"`, `ORGANIZATION = "organization"`.
+  - `ResourceType(str, enum.Enum)`: `GKE = "gke"`, `CLOUD_SQL = "cloud_sql"`,
+    `GCE = "gce"`, `DATAPROC = "dataproc"`, `VERTEX_AI = "vertex_ai"`.
+  - Frozen dataclasses: `EvaluationScope`, `CloudResourceSnapshot`,
+    `ResourceDriftFinding`, `ResourceFinOpsRecommendation`, and
+    `PrioritizedSecurityFinding`. Tag `AdminReportDict`, `FindingRecord`, and
+    `RemediationRecord` with `resource_type` and `resource_name` (plus
+    `location`), and store `scope_type`, `target_project_ids`,
+    `organization_id`, and `resource_types` on `PlatformSettings` and
+    `ProcessRun`.
+
+### 1b. `gke_day2_platform/cloud_resources.py`
+Implement scope resolution and multi-service inventory using **Google Cloud
+Asset Inventory v1** (`google-cloud-asset>=4.5.0`):
+- `validate_scope(scope)`: require 1 project for `single_project`, `>= 1`
+  unique projects for `multi_project`, and a non-empty `organization_id`
+  (stripping optional `organizations/` prefix) for `organization`.
+- `ProjectScopeResolver` protocol with `InMemoryProjectScopeResolver` (seeded
+  with 3 projects across a sample org) and `GcpProjectScopeResolver` calling
+  `AssetServiceClient().search_all_resources` with
+  `scope=f"organizations/{org_id}"`,
+  `asset_types=["cloudresourcemanager.googleapis.com/Project"]`, and
+  `query="state:ACTIVE"`, reading `additional_attributes["projectId"]` so
+  projects nested under folders are discovered recursively.
+- `CloudResourceDataSource` protocol with `InMemoryCloudResourceDataSource`
+  (deterministic fixtures covering `cloud_sql`, `gce`, `dataproc`, and
+  `vertex_ai` across the 3 projects) and `GcpCloudAssetDataSource` querying
+  `container.googleapis.com/Cluster`, `sqladmin.googleapis.com/Instance`,
+  `compute.googleapis.com/Instance`, `dataproc.googleapis.com/Cluster`, and
+  `aiplatform.googleapis.com/Endpoint` (keeping Cloud Monitoring P95, Cloud
+  Logging, and Security Command Center findings as explicit stubs in live mode).
+- Reuse a single FinOps helper (`1.25x` P95 headroom, `>= 15%` savings floor)
+  and a single security priority formula (`cvss + tier_bonus + exposure_bonus +
+  fix_bonus`) across all five services, dispatching reports strictly per
+  project so each project's Essential Contacts receive only their project's
+  findings.
 
 ### 2. `gke_day2_platform/contacts.py`
 Implement per-project Google Cloud Essential Contacts v1 resolution:
@@ -304,6 +350,31 @@ Keep the hierarchical multi-agent graph (every `LlmAgent` attaches
   (`401`/`403` + project scoping), settings updates, contact overrides, process
   runs, report viewing/export, manual remediation approval/execution, and user
   CRUD.
+
+- Scope & service controls: add `--scope_type`, `--target_project_ids`,
+  `--organization_id`, `--resource_types`, and `--inventory_mode`
+  (`memory` | `gcp`), `GET /v1/scope/preview`, `GET /v1/resources`, optional
+  `resource_type` filters on `/v1/reports`, `/v1/results`, and
+  `/v1/remediations`, and default `--port` from `$PORT` (fallback `8080`). Add
+  `single_project` / `multi_project` / `organization` selectors, a live
+  project-preview button, checkboxes for all 5 services, and service columns/
+  filters to the Web UI.
+- Terraform & pipelines: include `roles/cloudsql.viewer`, `roles/compute.viewer`,
+  `roles/dataproc.viewer`, `roles/aiplatform.viewer`, and
+  `roles/cloudasset.viewer`, conditional project IAM bindings for extra
+  `target_project_ids` in `multi_project` mode, and conditional
+  `google_organization_iam_member` bindings (including
+  `roles/resourcemanager.organizationViewer`) in `organization` mode; set
+  `GOOGLE_GENAI_USE_VERTEXAI = "true"`; parameterize `cluster_mode` and
+  `inventory_mode`. Split initial build/push (`cloudbuild-build.yaml`) from
+  Cloud Run redeploys (`cloudbuild-deploy.yaml`, using `--args=^##^...` so
+  comma-separated values stay intact, `--service-account`, and
+  `options.logging: CLOUD_LOGGING_ONLY`), include `.gcloudignore` and
+  `.dockerignore`, and validate `supported_resource_types` in Rego.
+- Tests: cover `single_project`, `multi_project`, and recursive `organization`
+  resolution, all 5 services across FinOps, security, and drift checks,
+  `/v1/scope/preview`, and per-project Essential Contacts isolation during an
+  org-wide `full_audit`.
 
 ### Verification Before Finishing
 1. Run `pytest -v tests/`.

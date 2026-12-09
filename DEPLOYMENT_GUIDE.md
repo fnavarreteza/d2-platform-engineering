@@ -1,8 +1,10 @@
-# Deployment Guide: GKE Day-2 Agentic Engineering Platform (`v0.2.0`)
+# Deployment Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.3.0`)
 
 **Audience:** Platform Engineering, SRE, DevSecOps, Cloud Architecture  
-**Recommended First Deploy:** `L0` + `dry_run` + `cluster_mode = "memory"` (verifies build, Terraform, runtime startup, IAM, and Essential Contacts mapping with zero outgoing alerts or cluster errors), then switch to `notification_only`.  
-**Stack:** Gemini (Vertex AI), Google ADK, Essential Contacts API v1, Python 3.12, FastAPI + static Web Console, Cloud Run v2, Artifact Registry, Cloud Build, Pub/Sub, Cloud Scheduler, Terraform `>= 1.6.0`, OPA
+**Supported Scopes:** `single_project`, `multi_project`, or entire GCP `organization`  
+**Supported Services:** `gke`, `cloud_sql`, `gce`, `dataproc`, `vertex_ai`  
+**Recommended First Deploy:** `single_project` + `L0` + `dry_run` + `cluster_mode = "memory"` + `inventory_mode = "memory"`, then enable live `inventory_mode = "gcp"` and widen to `multi_project` or `organization`.  
+**Stack:** Gemini (Vertex AI), Google ADK, Cloud Asset Inventory v1, Essential Contacts API v1, Python 3.12, FastAPI + static Web Console, Cloud Run v2, Artifact Registry, Cloud Build, Pub/Sub, Cloud Scheduler, Terraform `>= 1.6.0`, OPA
 
 ---
 
@@ -55,6 +57,7 @@ for f in \
   .gcloudignore \
   .dockerignore \
   requirements.txt \
+  gke_day2_platform/cloud_resources.py \
   gke_day2_platform/server.py \
   gke_day2_platform/web/index.html \
   policies/day2_guardrails.rego \
@@ -111,7 +114,7 @@ export PROJECT_ID="<your-gcp-project-id>"
 export REGION="us-central1"                  # Example: us-central1 or europe-west1
 export CLUSTER_NAME="<your-gke-cluster>"     # Example: prod-gke-cluster-1
 export REPO_NAME="gke-day2-platform"
-export IMAGE_TAG="v0.2.0"
+export IMAGE_TAG="v0.3.0"
 export IMAGE_URI="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/adk-runtime:${IMAGE_TAG}"
 
 gcloud auth login
@@ -130,11 +133,16 @@ gcloud billing projects describe "${PROJECT_ID}" --format='value(billingEnabled)
 # Must print: True
 ```
 
-Enable all 10 required APIs:
+Enable the required APIs on the host project:
 
 ```bash
 gcloud services enable \
+  cloudasset.googleapis.com \
+  cloudresourcemanager.googleapis.com \
   container.googleapis.com \
+  sqladmin.googleapis.com \
+  compute.googleapis.com \
+  dataproc.googleapis.com \
   essentialcontacts.googleapis.com \
   run.googleapis.com \
   artifactregistry.googleapis.com \
@@ -227,20 +235,28 @@ Open `http://127.0.0.1:8080/` in your browser. (`--dev_user_email` is strictly f
 
 ## Step 5 — Bootstrap Artifact Registry & Service Accounts with Terraform
 
-Generate `terraform/terraform.tfvars` from your exported variables (note `cluster_mode = "memory"` and `execution_mode = "dry_run"` for a safe first deploy):
+Generate `terraform/terraform.tfvars` from your exported variables. Pick **one** scope block (`single_project`, `multi_project`, or `organization`):
 
 ```bash
 cat <<EOF > terraform/terraform.tfvars
-project_id       = "${PROJECT_ID}"
-region           = "${REGION}"
-gke_cluster_name = "${CLUSTER_NAME}"
-autonomy_level   = "L0"
-execution_mode   = "dry_run"
-cluster_mode     = "memory"
-contacts_mode    = "gcp"
-container_image  = "${IMAGE_URI}"
+project_id         = "${PROJECT_ID}"
+region             = "${REGION}"
+gke_cluster_name   = "${CLUSTER_NAME}"
+scope_type         = "single_project"   # single_project | multi_project | organization
+target_project_ids = ["${PROJECT_ID}"]  # multi_project example: ["proj-a", "proj-b"]
+organization_id    = ""                 # organization example: "123456789012"
+resource_types     = ["gke", "cloud_sql", "gce", "dataproc", "vertex_ai"]
+autonomy_level     = "L0"
+execution_mode     = "dry_run"
+cluster_mode       = "memory"
+inventory_mode     = "memory"           # switch to "gcp" for live Cloud Asset Inventory
+contacts_mode      = "gcp"
+container_image    = "${IMAGE_URI}"
 EOF
 ```
+
+- For **`multi_project`**, the deployer also needs IAM admin rights on each extra project listed in `target_project_ids` (Terraform grants the read-only viewer roles for GKE, Cloud SQL, GCE, Dataproc, Vertex AI, Cloud Asset Inventory, Monitoring, Logging, and Essential Contacts automatically).
+- For **`organization`**, set `scope_type = "organization"` and `organization_id = "<numeric-org-id>"`; the deployer needs `roles/resourcemanager.organizationAdmin` so Terraform can bind those viewer roles plus `roles/resourcemanager.organizationViewer` at the org root (or have an Org Admin pre-grant them to `day2-adk-observer@${PROJECT_ID}.iam.gserviceaccount.com`).
 
 Initialize Terraform and create **only** the Artifact Registry repository and IAM service accounts first:
 
@@ -346,14 +362,16 @@ gcloud resource-manager folders add-iam-policy-binding "<FOLDER_ID>" \
 After Step 7 completes, use `pipelines/cloudbuild-deploy.yaml` whenever you want Cloud Build to validate Rego, rebuild/push a new tag, and roll a new Cloud Run revision without replacing Terraform-managed env vars (`TARGET_GKE_CLUSTER`, `ADMIN_REPORT_TOPIC`):
 
 ```bash
-export IMAGE_TAG="v0.2.1"
+export IMAGE_TAG="v0.3.1"
 
 gcloud builds submit . \
   --project="${PROJECT_ID}" \
   --region="${REGION}" \
   --config=pipelines/cloudbuild-deploy.yaml \
-  --substitutions="_REGION=${REGION},_REPO=${REPO_NAME},_IMAGE_TAG=${IMAGE_TAG},_AUTONOMY_LEVEL=L0,_EXECUTION_MODE=dry_run,_CLUSTER_MODE=memory,_CONTACTS_MODE=gcp"
+  --substitutions="^##^_REGION=${REGION}##_REPO=${REPO_NAME}##_IMAGE_TAG=${IMAGE_TAG}##_SCOPE_TYPE=single_project##_TARGET_PROJECT_IDS=${PROJECT_ID}##_ORGANIZATION_ID=##_RESOURCE_TYPES=gke,cloud_sql,gce,dataproc,vertex_ai##_AUTONOMY_LEVEL=L0##_EXECUTION_MODE=dry_run##_CLUSTER_MODE=memory##_INVENTORY_MODE=memory##_CONTACTS_MODE=gcp"
 ```
+
+*(The `^##^` prefix instructs `gcloud` to split substitutions on `##` instead of commas so comma-separated `_TARGET_PROJECT_IDS` and `_RESOURCE_TYPES` values are preserved.)*
 
 Keep `container_image` in `terraform/terraform.tfvars` synchronized with `_IMAGE_TAG` so the next `terraform apply` does not roll back the image.
 
@@ -394,7 +412,12 @@ gcloud logging read \
 | `--mode` | `cli`, `server` | `cli` | Runs one ADK prompt or starts FastAPI + web console. |
 | `--autonomy_level` | `L0`, `L1`, `L2`, `L3` | `L0` | Maximum bounded autonomy tier enforced by `PolicyGate`. |
 | `--execution_mode` | `dry_run`, `notification_only`, `automatic` | `notification_only` | Operating mode. |
+| `--scope_type` | `single_project`, `multi_project`, `organization` | `single_project` | Default hierarchy scope. |
+| `--target_project_ids` | comma-separated project IDs | `default_project_id` | Target projects for `single_project` / `multi_project`. |
+| `--organization_id` | numeric org ID | `""` | Target GCP organization ID when `--scope_type=organization`. |
+| `--resource_types` | CSV of `gke`, `cloud_sql`, `gce`, `dataproc`, `vertex_ai` | all 5 | GCP services included in evaluations. |
 | `--cluster_mode` | `memory`, `gke` | `memory` | In-memory multi-project fixtures or live Kubernetes Python client. |
+| `--inventory_mode` | `memory`, `gcp` | `memory` | In-memory fixtures or live Cloud Asset Inventory v1 discovery (`cloudasset.googleapis.com`). |
 | `--contacts_mode` | `memory`, `gcp` | `memory` | Fixture contacts or live GCP Essential Contacts v1 (`compute_contacts`). |
 | `--default_project_id` | string | `GOOGLE_CLOUD_PROJECT` or `example-platform-pilot` | Default GCP project when omitted per request. |
 | `--dev_user_email` | string | `""` (disabled) | Local dev fallback identity header (keep empty in production). |

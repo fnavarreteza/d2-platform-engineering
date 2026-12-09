@@ -215,12 +215,14 @@ class GkeDay2PlatformTest(absltest.TestCase):
     )
     self.assertEqual(override_resp.status_code, 201)
 
-    # Operator runs FinOps process -> generates finding, remediation, and report.
+    # Operator runs FinOps process for a single project (GKE) -> finding + report.
     proc_resp = client.post(
         '/v1/processes',
         headers=_OPERATOR_HEADERS,
         json={
-            'project_id': 'example-platform-pilot',
+            'scope_type': 'single_project',
+            'project_ids': ['example-platform-pilot'],
+            'resource_types': ['gke'],
             'cluster_name': 'prod-gke-cluster-1',
             'workflow': 'finops',
         },
@@ -280,6 +282,130 @@ class GkeDay2PlatformTest(absltest.TestCase):
         ).status_code,
         200,
     )
+
+  def test_scope_resolution_and_multi_service_evaluations(self):
+    single = self.l0_tools.resolve_scope_projects(
+        scope_type='single_project', project_ids_csv='example-platform-pilot'
+    )
+    self.assertEqual(single['project_ids'], ('example-platform-pilot',))
+
+    multi = self.l0_tools.resolve_scope_projects(
+        scope_type='multi_project',
+        project_ids_csv='example-platform-pilot,example-payments-prod',
+    )
+    self.assertEqual(
+        multi['project_ids'],
+        ('example-platform-pilot', 'example-payments-prod'),
+    )
+
+    org = self.l0_tools.resolve_scope_projects(
+        scope_type='organization',
+        organization_id=f'organizations/{models.DEFAULT_ORGANIZATION_ID}',
+    )
+    self.assertCountEqual(
+        org['project_ids'],
+        [
+            'example-platform-pilot',
+            'example-payments-prod',
+            'example-analytics-prod',
+        ],
+    )
+
+    finops = self.l0_tools.evaluate_scope_finops(
+        scope_type='organization',
+        organization_id=models.DEFAULT_ORGANIZATION_ID,
+    )
+    self.assertCountEqual(
+        {r['resource_type'] for r in finops['recommendations']},
+        ['gke', 'cloud_sql', 'gce', 'dataproc', 'vertex_ai'],
+    )
+
+    security = self.l0_tools.evaluate_scope_security(
+        scope_type='organization',
+        organization_id=models.DEFAULT_ORGANIZATION_ID,
+    )
+    self.assertCountEqual(
+        {f['resource_type'] for f in security['findings']},
+        ['gke', 'cloud_sql', 'gce', 'dataproc', 'vertex_ai'],
+    )
+
+    sql_drift = self.l0_tools.detect_resource_drift(
+        project_id='example-platform-pilot',
+        resource_type='cloud_sql',
+        desired_specs_json=json.dumps([
+            {
+                'name': 'orders-pg-primary',
+                'version': 'POSTGRES_16',
+                'config': {'public_ip': 'false'},
+            }
+        ]),
+    )
+    self.assertEqual(sql_drift['drift_count'], 2)
+    self.assertCountEqual(
+        [f['field'] for f in sql_drift['findings']],
+        ['version', 'config.public_ip'],
+    )
+
+  def test_org_wide_process_routes_reports_to_each_projects_contacts(self):
+    api = server.build_fastapi_app(
+        autonomy_level=models.AutonomyLevel.L0_OBSERVER,
+        execution_mode=models.ExecutionMode.NOTIFICATION_ONLY,
+    )
+    client = testclient.TestClient(api)
+
+    preview = client.get(
+        '/v1/scope/preview',
+        headers=_ADMIN_HEADERS,
+        params={
+            'scope_type': 'organization',
+            'organization_id': models.DEFAULT_ORGANIZATION_ID,
+        },
+    )
+    self.assertEqual(preview.status_code, 200)
+    self.assertEqual(preview.json()['project_count'], 3)
+
+    run_resp = client.post(
+        '/v1/processes',
+        headers=_ADMIN_HEADERS,
+        json={
+            'scope_type': 'organization',
+            'organization_id': models.DEFAULT_ORGANIZATION_ID,
+            'resource_types': [
+                'gke',
+                'cloud_sql',
+                'gce',
+                'dataproc',
+                'vertex_ai',
+            ],
+            'workflow': 'full_audit',
+        },
+    )
+    self.assertEqual(run_resp.status_code, 201)
+
+    analytics_reports = client.get(
+        '/v1/reports',
+        headers=_ADMIN_HEADERS,
+        params={
+            'project_id': 'example-analytics-prod',
+            'resource_type': 'dataproc',
+        },
+    ).json()['reports']
+    self.assertNotEmpty(analytics_reports)
+    analytics_recipients = {
+        email
+        for report in analytics_reports
+        for email in report['recipients']
+    }
+    self.assertIn('analytics-finops@example.com', analytics_recipients)
+    self.assertIn('ml-security@example.com', analytics_recipients)
+    self.assertNotIn('payments-finops@example.com', analytics_recipients)
+
+    vertex_results = client.get(
+        '/v1/results',
+        headers=_ADMIN_HEADERS,
+        params={'resource_type': 'vertex_ai'},
+    ).json()['results']
+    self.assertNotEmpty(vertex_results)
 
 
 if __name__ == '__main__':

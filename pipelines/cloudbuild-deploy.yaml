@@ -7,9 +7,14 @@ substitutions:
   _SERVICE_ACCOUNT: day2-adk-observer
   _AUTONOMY_LEVEL: L0
   _EXECUTION_MODE: notification_only
+  _SCOPE_TYPE: single_project
+  _TARGET_PROJECT_IDS: ""
+  _ORGANIZATION_ID: ""
+  _RESOURCE_TYPES: gke,cloud_sql,gce,dataproc,vertex_ai
   _CLUSTER_MODE: memory
+  _INVENTORY_MODE: memory
   _CONTACTS_MODE: gcp
-  _IMAGE_TAG: v0.2.0
+  _IMAGE_TAG: v0.3.0
 
 options:
   logging: CLOUD_LOGGING_ONLY
@@ -40,7 +45,7 @@ steps:
       - push
       - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/adk-runtime:${_IMAGE_TAG}
 
-  # 4. Update Cloud Run revision using the least-privilege runtime service account
+  # 4. Update Cloud Run revision (uses ^##^ so comma-separated flags stay intact)
   - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     id: deploy-cloud-run
     entrypoint: gcloud
@@ -54,7 +59,7 @@ steps:
       - --ingress=internal
       - --no-allow-unauthenticated
       - --update-env-vars=GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${_REGION}
-      - --args=--mode=server,--autonomy_level=${_AUTONOMY_LEVEL},--execution_mode=${_EXECUTION_MODE},--cluster_mode=${_CLUSTER_MODE},--contacts_mode=${_CONTACTS_MODE},--default_project_id=${PROJECT_ID}
+      - --args=^##^--mode=server##--autonomy_level=${_AUTONOMY_LEVEL}##--execution_mode=${_EXECUTION_MODE}##--scope_type=${_SCOPE_TYPE}##--target_project_ids=${_TARGET_PROJECT_IDS}##--organization_id=${_ORGANIZATION_ID}##--resource_types=${_RESOURCE_TYPES}##--cluster_mode=${_CLUSTER_MODE}##--inventory_mode=${_INVENTORY_MODE}##--contacts_mode=${_CONTACTS_MODE}##--default_project_id=${PROJECT_ID}
       - --quiet
 
 images:

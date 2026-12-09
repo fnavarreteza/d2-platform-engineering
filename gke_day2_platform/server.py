@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Sequence
 import dataclasses
+import json
 import os
 import pathlib
 from typing import Literal
@@ -20,6 +21,7 @@ import pydantic
 import uvicorn
 
 from gke_day2_platform import agents as day2_agents
+from gke_day2_platform import cloud_resources
 from gke_day2_platform import contacts
 from gke_day2_platform import gke_tools
 from gke_day2_platform import guardrails
@@ -46,11 +48,38 @@ _EXECUTION_MODE = flags.DEFINE_enum(
     enum_values=['dry_run', 'notification_only', 'automatic'],
     help='Operating mode: dry_run, notification_only (report), or automatic.',
 )
+_SCOPE_TYPE = flags.DEFINE_enum(
+    'scope_type',
+    default='single_project',
+    enum_values=['single_project', 'multi_project', 'organization'],
+    help='Default evaluation scope: single_project, multi_project, or organization.',
+)
+_TARGET_PROJECT_IDS = flags.DEFINE_string(
+    'target_project_ids',
+    default='',
+    help='Comma-separated GCP project IDs for multi_project (or single_project).',
+)
+_ORGANIZATION_ID = flags.DEFINE_string(
+    'organization_id',
+    default='',
+    help='GCP organization numeric ID used when scope_type=organization.',
+)
+_RESOURCE_TYPES = flags.DEFINE_string(
+    'resource_types',
+    default='gke,cloud_sql,gce,dataproc,vertex_ai',
+    help='Comma-separated GCP services to evaluate.',
+)
 _CLUSTER_MODE = flags.DEFINE_enum(
     'cluster_mode',
     default='memory',
     enum_values=['memory', 'gke'],
-    help='Cluster backend: in-memory fixture or live Kubernetes API.',
+    help='GKE cluster backend: in-memory fixture or live Kubernetes API.',
+)
+_INVENTORY_MODE = flags.DEFINE_enum(
+    'inventory_mode',
+    default='memory',
+    enum_values=['memory', 'gcp'],
+    help='Org discovery & multi-service inventory backend: memory or gcp (CAI).',
 )
 _CONTACTS_MODE = flags.DEFINE_enum(
     'contacts_mode',
@@ -70,7 +99,10 @@ _DEV_USER_EMAIL = flags.DEFINE_string(
 )
 _PROMPT = flags.DEFINE_string(
     'prompt',
-    default='Analyze GKE deployments in prod-gke-cluster-1 for drift and FinOps.',
+    default=(
+        'Run drift, FinOps rightsizing, and security evaluations across GKE, '
+        'Cloud SQL, GCE, Dataproc, and Vertex AI.'
+    ),
     help='Prompt executed when --mode=cli.',
 )
 _PORT = flags.DEFINE_integer(
@@ -104,12 +136,23 @@ WorkflowType = Literal[
 ]
 
 
+@dataclasses.dataclass
+class _RuntimeScopeConfig:
+  scope_type: models.ScopeType
+  target_project_ids: tuple[str, ...]
+  organization_id: str
+  enabled_resource_types: tuple[models.ResourceType, ...]
+
+
 class Day2RunRequest(pydantic.BaseModel):
   """HTTP payload accepted by POST /v1/day2/run (ChatOps or scheduler)."""
 
   user_id: str = 'platform-ops'
   session_id: str = 'default-session'
-  project_id: str | None = None
+  scope_type: models.ScopeType | None = None
+  project_ids: list[str] | None = None
+  organization_id: str | None = None
+  resource_types: list[models.ResourceType] | None = None
   prompt: str
   execution_mode: models.ExecutionMode | None = None
 
@@ -119,14 +162,16 @@ class Day2RunResponse(pydantic.BaseModel):
 
   autonomy_level: str
   execution_mode: str
-  project_id: str
+  scope_type: str
+  project_ids: list[str]
+  resource_types: list[str]
   response_text: str
   audit_events: int
   admin_reports_sent: int
 
 
 class SettingsUpdateRequest(pydantic.BaseModel):
-  """Admin update payload for platform operating mode and safety thresholds."""
+  """Admin update payload for mode, thresholds, scope, and GCP services."""
 
   autonomy_level: Literal['L0', 'L1', 'L2', 'L3'] | None = None
   execution_mode: models.ExecutionMode | None = None
@@ -134,18 +179,28 @@ class SettingsUpdateRequest(pydantic.BaseModel):
       default=None, gt=0.0, le=1.0
   )
   min_confidence: float | None = pydantic.Field(default=None, ge=0.0, le=1.0)
+  scope_type: models.ScopeType | None = None
+  target_project_ids: list[str] | None = None
+  organization_id: str | None = None
+  enabled_resource_types: list[models.ResourceType] | None = pydantic.Field(
+      default=None, min_length=1
+  )
   default_project_id: str | None = None
 
 
 class ProcessCreateRequest(pydantic.BaseModel):
-  """Manual trigger payload for launching a Day-2 workflow process."""
+  """Manual trigger payload across one project, multiple projects, or an org."""
 
-  project_id: str
-  cluster_name: str
+  scope_type: models.ScopeType | None = None
+  project_ids: list[str] | None = None
+  organization_id: str | None = None
+  resource_types: list[models.ResourceType] | None = None
+  location: str = ''
+  cluster_name: str = ''
   namespace: str = ''
   workflow: WorkflowType = 'full_audit'
   execution_mode: models.ExecutionMode | None = None
-  desired_manifests_json: str = ''
+  desired_specs_json: str = ''
 
 
 class ContactOverrideRequest(pydantic.BaseModel):
@@ -193,12 +248,19 @@ def create_runtime(
         models.ExecutionMode.NOTIFICATION_ONLY
     ),
     contacts_mode: str = 'memory',
+    inventory_mode: str = 'memory',
     default_project_id: str = models.DEFAULT_PROJECT_ID,
+    default_organization_id: str = '',
+    known_projects: tuple[str, ...] = (),
     contacts_resolver: contacts.EssentialContactsResolver | None = None,
+    resource_data_source: (
+        cloud_resources.CloudResourceDataSource | None
+    ) = None,
+    scope_resolver: cloud_resources.ProjectScopeResolver | None = None,
 ) -> tuple[
     runners.InMemoryRunner, guardrails.PolicyGate, gke_tools.GkeDay2Toolset
 ]:
-  """Initializes PolicyGate, Essential Contacts resolver, tools, and runner."""
+  """Initializes PolicyGate, resolvers, multi-service tools, and ADK runner."""
   gate = guardrails.PolicyGate(
       configured_level=autonomy_level,
       execution_mode=execution_mode,
@@ -210,16 +272,32 @@ def create_runtime(
       if cluster_mode == 'gke'
       else gke_tools.InMemoryClusterDataSource()
   )
-  resolver = contacts_resolver or (
-      contacts.GcpEssentialContactsResolver(known_projects=(default_project_id,))
+  seed_projects = tuple(dict.fromkeys((default_project_id, *known_projects)))
+  resolved_contacts = contacts_resolver or (
+      contacts.GcpEssentialContactsResolver(known_projects=seed_projects)
       if contacts_mode == 'gcp'
       else contacts.InMemoryEssentialContactsResolver()
+  )
+  resolved_resources = resource_data_source or (
+      cloud_resources.GcpCloudAssetDataSource()
+      if inventory_mode == 'gcp'
+      else cloud_resources.InMemoryCloudResourceDataSource()
+  )
+  resolved_scope = scope_resolver or (
+      cloud_resources.GcpProjectScopeResolver(
+          known_projects=seed_projects,
+          default_organization_id=default_organization_id,
+      )
+      if inventory_mode == 'gcp'
+      else cloud_resources.InMemoryProjectScopeResolver()
   )
   toolset = gke_tools.GkeDay2Toolset(
       data_source=data_source,
       policy_gate=gate,
-      contacts_resolver=resolver,
+      contacts_resolver=resolved_contacts,
       default_project_id=default_project_id,
+      resource_data_source=resolved_resources,
+      scope_resolver=resolved_scope,
   )
   root_agent = day2_agents.build_day2_platform_agent(
       toolset=toolset, policy_gate=gate
@@ -283,6 +361,44 @@ def _check_project_access(user: models.ConsoleUser, project_id: str) -> None:
     )
 
 
+def _resolve_request_scope(
+    *,
+    scope_type: models.ScopeType | None,
+    project_ids: Sequence[str] | None,
+    organization_id: str | None,
+    defaults: _RuntimeScopeConfig,
+    toolset: gke_tools.GkeDay2Toolset,
+    actor: models.ConsoleUser,
+) -> tuple[models.EvaluationScope, tuple[str, ...]]:
+  chosen_type = scope_type or defaults.scope_type
+  chosen_projects = (
+      tuple(project_ids)
+      if project_ids is not None
+      else defaults.target_project_ids or (toolset.default_project_id,)
+  )
+  chosen_org = (
+      organization_id if organization_id is not None else defaults.organization_id
+  )
+  if chosen_type == models.ScopeType.ORGANIZATION:
+    chosen_projects = ()
+  else:
+    chosen_org = ''
+  try:
+    normalized = cloud_resources.validate_scope(
+        models.EvaluationScope(
+            scope_type=chosen_type,
+            project_ids=chosen_projects,
+            organization_id=chosen_org,
+        )
+    )
+    resolved_projects = toolset.scope_resolver.resolve_projects(normalized)
+  except ValueError as exc:
+    raise fastapi.HTTPException(status_code=422, detail=str(exc)) from exc
+  for pid in resolved_projects:
+    _check_project_access(actor, pid)
+  return normalized, resolved_projects
+
+
 def _format_report_markdown(report: models.AdminReportDict) -> str:
   recipients = ', '.join(report['recipients']) or '_none resolved_'
   categories = ', '.join(report['contact_categories']) or '_none_'
@@ -291,6 +407,8 @@ def _format_report_markdown(report: models.AdminReportDict) -> str:
   return (
       f"# Day-2 Report `{report['report_id']}`\n\n"
       f"- **Project:** `{report['project_id']}`\n"
+      f"- **Service:** `{report['resource_type']}`\n"
+      f"- **Resource:** `{report['resource_name'] or 'n/a'}`\n"
       f"- **Recommendation:** `{report['recommendation_id']}`\n"
       f"- **Timestamp (UTC):** `{report['timestamp_utc']}`\n"
       f"- **Action:** `{report['action_type']}`\n"
@@ -309,95 +427,209 @@ def _format_report_markdown(report: models.AdminReportDict) -> str:
 
 def _run_deterministic_workflow(
     req: ProcessCreateRequest,
+    scope: models.EvaluationScope,
+    target_projects: tuple[str, ...],
+    resource_types: tuple[models.ResourceType, ...],
     actor: models.ConsoleUser,
     toolset: gke_tools.GkeDay2Toolset,
     gate: guardrails.PolicyGate,
     state: store.PlatformStateStore,
 ) -> models.ProcessRun:
-  """Executes deterministic Day-2 checks and tracks findings & remediations."""
+  """Executes SRE, drift, FinOps, and SecOps across scoped projects/services."""
   effective_mode = req.execution_mode or gate.execution_mode
   run_id = store.new_id('run')
   started_at = store.utc_now_iso()
   findings: list[models.FindingRecord] = []
   report_ids: list[str] = []
+  res_types_csv = ','.join(rt.value for rt in resource_types)
 
-  deployments = toolset.data_source.get_deployments(
-      req.cluster_name, req.namespace
-  )
-  tier_by_dep = {d.name: d.tier for d in deployments}
+  desired_by_type: dict[str, list[dict[str, object]]] = {}
+  if req.desired_specs_json.strip():
+    try:
+      raw_specs = json.loads(req.desired_specs_json)
+    except json.JSONDecodeError as exc:
+      raise fastapi.HTTPException(
+          status_code=422, detail=f'Invalid desired_specs_json: {exc}'
+      ) from exc
+    default_rt = resource_types[0].value if len(resource_types) == 1 else 'gke'
+    for item in raw_specs:
+      rt_key = str(item.get('resource_type', default_rt))
+      try:
+        models.ResourceType(rt_key)
+      except ValueError as exc:
+        raise fastapi.HTTPException(
+            status_code=422, detail=f'Unsupported resource_type: {rt_key!r}'
+        ) from exc
+      desired_by_type.setdefault(rt_key, []).append(item)
 
   with gate.override_execution_mode(effective_mode):
-    if req.workflow in ('full_audit', 'sre_triage'):
-      for dep in deployments:
-        metrics = toolset.query_gke_metrics(
-            req.cluster_name, dep.namespace, dep.name
-        )
-        err_rate = float(metrics.get('http_5xx_rate') or 0.0)
-        if dep.replicas_ready < dep.replicas_desired or err_rate >= 0.01:
-          logs = toolset.query_gke_logs(
-              req.cluster_name, dep.namespace, dep.name
-          )
-          findings.append(
-              models.FindingRecord(
-                  finding_id=store.new_id('fnd'),
-                  run_id=run_id,
-                  project_id=req.project_id,
-                  cluster_name=req.cluster_name,
-                  namespace=dep.namespace,
-                  deployment=dep.name,
-                  category='sre',
-                  severity='high',
-                  summary=(
-                      f'{dep.name} degraded ({dep.replicas_ready}/'
-                      f'{dep.replicas_desired} ready, 5xx={err_rate:.3f})'
-                  ),
-                  details={'metrics': metrics, 'logs': logs['log_lines']},
-              )
-          )
+    for project_id in target_projects:
+      snapshots = toolset.get_unified_resources(
+          project_id=project_id,
+          resource_types=resource_types,
+          location=req.location,
+          cluster_name=req.cluster_name,
+          namespace=req.namespace,
+      )
+      tier_by_key = {(s.resource_type.value, s.name): s.tier for s in snapshots}
 
-    if req.workflow in ('full_audit', 'drift_check'):
-      if req.desired_manifests_json.strip():
-        drift_report = toolset.detect_gke_manifest_drift(
-            req.cluster_name,
-            req.namespace or (deployments[0].namespace if deployments else ''),
-            req.desired_manifests_json,
+      if req.workflow in ('full_audit', 'sre_triage'):
+        for snap in snapshots:
+          metrics = toolset.query_resource_metrics(
+              project_id, snap.resource_type.value, snap.location, snap.name
+          )
+          err_rate = float(metrics.get('error_rate') or 0.0)
+          if snap.ready_units < snap.capacity_units or err_rate >= 0.01:
+            logs = toolset.query_resource_logs(
+                project_id, snap.resource_type.value, snap.location, snap.name
+            )
+            findings.append(
+                models.FindingRecord(
+                    finding_id=store.new_id('fnd'),
+                    run_id=run_id,
+                    project_id=project_id,
+                    resource_type=snap.resource_type,
+                    location=snap.location,
+                    resource_name=snap.name,
+                    category='sre',
+                    severity='high',
+                    summary=(
+                        f'[{snap.resource_type.value}] {snap.name} degraded '
+                        f'({snap.ready_units}/{snap.capacity_units} ready, '
+                        f'error_rate={err_rate:.3f})'
+                    ),
+                    details={'metrics': metrics, 'logs': logs['log_lines']},
+                )
+            )
+
+      if req.workflow in ('full_audit', 'drift_check') and desired_by_type:
+        for rt_value, specs in desired_by_type.items():
+          if models.ResourceType(rt_value) not in resource_types:
+            continue
+          drift_report = toolset.detect_resource_drift(
+              project_id=project_id,
+              resource_type=rt_value,
+              desired_specs_json=json.dumps(specs),
+              location=req.location,
+          )
+          for item in drift_report['findings']:
+            res_name = str(item['resource_name'])
+            loc = str(item['location'])
+            res_enum = models.ResourceType(rt_value)
+            tier = tier_by_key.get((rt_value, res_name), models.ServiceTier.TIER_2)
+            rec_id = store.new_id('rem')
+            summary = (
+                f"[{rt_value}] Reconcile {item['field']} drift on {res_name} "
+                f"({item['live_value']} -> {item['desired_value']})"
+            )
+            patch = (
+                f"project_id: {project_id}\n"
+                f"resource_type: {rt_value}\n"
+                f"resource_name: {res_name}\n"
+                f"{item['field']}: {item['desired_value']}"
+            )
+            outcome = toolset.dispatch_recommendation(
+                recommendation_id=rec_id,
+                action_type='propose_gitops_pr',
+                service_tier=tier.value,
+                target_ratio=0.10,
+                dry_run_passed=True,
+                confidence=0.90,
+                summary=summary,
+                project_id=project_id,
+                resource_type=rt_value,
+                resource_name=res_name,
+                categories_csv='TECHNICAL',
+                recommended_patch_yaml=patch,
+            )
+            report_id = _record_dispatch_artifacts(
+                rec_id=rec_id,
+                run_id=run_id,
+                project_id=project_id,
+                resource_type=res_enum,
+                location=loc,
+                resource_name=res_name,
+                action_type='propose_gitops_pr',
+                service_tier=tier,
+                target_ratio=0.10,
+                confidence=0.90,
+                summary=summary,
+                branch=f'day2/drift-{rt_value}-{res_name}',
+                patch=patch,
+                outcome=outcome,
+                state=state,
+            )
+            if report_id:
+              report_ids.append(report_id)
+            findings.append(
+                models.FindingRecord(
+                    finding_id=store.new_id('fnd'),
+                    run_id=run_id,
+                    project_id=project_id,
+                    resource_type=res_enum,
+                    location=loc,
+                    resource_name=res_name,
+                    category='drift',
+                    severity=str(item['severity']),
+                    summary=summary,
+                    details=item,
+                )
+            )
+
+      if req.workflow in ('full_audit', 'finops'):
+        finops_report = toolset.evaluate_scope_finops(
+            scope_type='single_project',
+            project_ids_csv=project_id,
+            resource_types_csv=res_types_csv,
         )
-        for item in drift_report['findings']:
-          dep_name = str(item['deployment'])
-          ns = str(item['namespace'])
+        for rec in finops_report['recommendations']:
+          rt_value = str(rec['resource_type'])
+          res_enum = models.ResourceType(rt_value)
+          res_name = str(rec['resource_name'])
+          loc = str(rec['location'])
+          if req.location and loc != req.location:
+            continue
+          tier = models.ServiceTier(str(rec['tier']))
           rec_id = store.new_id('rem')
           summary = (
-              f"Reconcile {item['field']} drift on {dep_name} "
-              f"({item['live_value']} -> {item['desired_value']})"
+              f"[{rt_value}] Rightsize {res_name} "
+              f"(save {rec['estimated_cpu_savings_pct']}% CPU, "
+              f"{rec['estimated_memory_savings_pct']}% memory)"
           )
-          patch = f"deployment: {dep_name}\n{item['field']}: {item['desired_value']}"
+          patch = (
+              f"project_id: {project_id}\n"
+              f"resource_type: {rt_value}\n"
+              f"resource_name: {res_name}\n"
+              f"recommended_total_cpu_millicores: {rec['recommended_cpu_millicores']}\n"
+              f"recommended_total_memory_mib: {rec['recommended_memory_mib']}"
+          )
           outcome = toolset.dispatch_recommendation(
               recommendation_id=rec_id,
               action_type='propose_gitops_pr',
-              service_tier=tier_by_dep.get(
-                  dep_name, models.ServiceTier.TIER_2
-              ).value,
+              service_tier=tier.value,
               target_ratio=0.10,
               dry_run_passed=True,
-              confidence=0.90,
+              confidence=0.92,
               summary=summary,
-              project_id=req.project_id,
-              categories_csv='TECHNICAL',
+              project_id=project_id,
+              resource_type=rt_value,
+              resource_name=res_name,
+              categories_csv='BILLING,TECHNICAL',
               recommended_patch_yaml=patch,
           )
           report_id = _record_dispatch_artifacts(
               rec_id=rec_id,
               run_id=run_id,
-              project_id=req.project_id,
-              cluster_name=req.cluster_name,
-              namespace=ns,
-              deployment=dep_name,
+              project_id=project_id,
+              resource_type=res_enum,
+              location=loc,
+              resource_name=res_name,
               action_type='propose_gitops_pr',
-              service_tier=tier_by_dep.get(dep_name, models.ServiceTier.TIER_2),
+              service_tier=tier,
               target_ratio=0.10,
-              confidence=0.90,
+              confidence=0.92,
               summary=summary,
-              branch=f'day2/drift-{dep_name}',
+              branch=f'day2/finops-{rt_value}-{res_name}',
               patch=patch,
               outcome=outcome,
               state=state,
@@ -408,149 +640,92 @@ def _run_deterministic_workflow(
               models.FindingRecord(
                   finding_id=store.new_id('fnd'),
                   run_id=run_id,
-                  project_id=req.project_id,
-                  cluster_name=req.cluster_name,
-                  namespace=ns,
-                  deployment=dep_name,
-                  category='drift',
-                  severity=str(item['severity']),
+                  project_id=project_id,
+                  resource_type=res_enum,
+                  location=loc,
+                  resource_name=res_name,
+                  category='finops',
+                  severity='medium',
+                  summary=summary,
+                  details=rec,
+              )
+          )
+
+      if req.workflow in ('full_audit', 'secops'):
+        sec_report = toolset.evaluate_scope_security(
+            scope_type='single_project',
+            project_ids_csv=project_id,
+            resource_types_csv=res_types_csv,
+        )
+        for item in sec_report['findings']:
+          rt_value = str(item['resource_type'])
+          res_enum = models.ResourceType(rt_value)
+          res_name = str(item['resource_name'])
+          loc = str(item['location'])
+          if req.location and loc != req.location:
+            continue
+          tier = models.ServiceTier(str(item['tier']))
+          finding_code = str(item['finding_id'])
+          rec_id = store.new_id('rem')
+          summary = (
+              f"[{rt_value}] Remediate {finding_code} on {res_name} "
+              f"(score {item['priority_score']}, tier {tier.value})"
+          )
+          patch = (
+              f"project_id: {project_id}\n"
+              f"resource_type: {rt_value}\n"
+              f"resource_name: {res_name}\n"
+              f"remediate_finding: {finding_code}"
+          )
+          outcome = toolset.dispatch_recommendation(
+              recommendation_id=rec_id,
+              action_type='propose_gitops_pr',
+              service_tier=tier.value,
+              target_ratio=0.10,
+              dry_run_passed=True,
+              confidence=0.88,
+              summary=summary,
+              project_id=project_id,
+              resource_type=rt_value,
+              resource_name=res_name,
+              categories_csv='SECURITY,TECHNICAL',
+              recommended_patch_yaml=patch,
+          )
+          report_id = _record_dispatch_artifacts(
+              rec_id=rec_id,
+              run_id=run_id,
+              project_id=project_id,
+              resource_type=res_enum,
+              location=loc,
+              resource_name=res_name,
+              action_type='propose_gitops_pr',
+              service_tier=tier,
+              target_ratio=0.10,
+              confidence=0.88,
+              summary=summary,
+              branch=f'day2/secops-{rt_value}-{finding_code.lower()}',
+              patch=patch,
+              outcome=outcome,
+              state=state,
+          )
+          if report_id:
+            report_ids.append(report_id)
+          findings.append(
+              models.FindingRecord(
+                  finding_id=store.new_id('fnd'),
+                  run_id=run_id,
+                  project_id=project_id,
+                  resource_type=res_enum,
+                  location=loc,
+                  resource_name=res_name,
+                  category='cve',
+                  severity=(
+                      'high' if float(item['cvss_score']) >= 8.0 else 'medium'
+                  ),
                   summary=summary,
                   details=item,
               )
           )
-
-    if req.workflow in ('full_audit', 'finops'):
-      finops_report = toolset.analyze_finops_rightsizing(
-          req.cluster_name, req.namespace
-      )
-      for rec in finops_report['recommendations']:
-        dep_name = str(rec['deployment'])
-        ns = str(rec['namespace'])
-        rec_id = store.new_id('rem')
-        summary = (
-            f"Rightsize {dep_name} (save {rec['estimated_cpu_savings_pct']}% "
-            f"CPU, {rec['estimated_memory_savings_pct']}% memory)"
-        )
-        patch = (
-            f"deployment: {dep_name}\n"
-            f"recommended_total_cpu_millicores: {rec['recommended_cpu_millicores']}\n"
-            f"recommended_total_memory_mib: {rec['recommended_memory_mib']}"
-        )
-        outcome = toolset.dispatch_recommendation(
-            recommendation_id=rec_id,
-            action_type='propose_gitops_pr',
-            service_tier=tier_by_dep.get(
-                dep_name, models.ServiceTier.TIER_2
-            ).value,
-            target_ratio=0.10,
-            dry_run_passed=True,
-            confidence=0.92,
-            summary=summary,
-            project_id=req.project_id,
-            categories_csv='BILLING,TECHNICAL',
-            recommended_patch_yaml=patch,
-        )
-        report_id = _record_dispatch_artifacts(
-            rec_id=rec_id,
-            run_id=run_id,
-            project_id=req.project_id,
-            cluster_name=req.cluster_name,
-            namespace=ns,
-            deployment=dep_name,
-            action_type='propose_gitops_pr',
-            service_tier=tier_by_dep.get(dep_name, models.ServiceTier.TIER_2),
-            target_ratio=0.10,
-            confidence=0.92,
-            summary=summary,
-            branch=f'day2/finops-{dep_name}',
-            patch=patch,
-            outcome=outcome,
-            state=state,
-        )
-        if report_id:
-          report_ids.append(report_id)
-        findings.append(
-            models.FindingRecord(
-                finding_id=store.new_id('fnd'),
-                run_id=run_id,
-                project_id=req.project_id,
-                cluster_name=req.cluster_name,
-                namespace=ns,
-                deployment=dep_name,
-                category='finops',
-                severity='medium',
-                summary=summary,
-                details=rec,
-            )
-        )
-
-    if req.workflow in ('full_audit', 'secops'):
-      cve_report = toolset.prioritize_reachable_cves(
-          req.cluster_name, req.namespace
-      )
-      for cve in cve_report['cves']:
-        dep_name = str(cve['deployment'])
-        ns = str(cve['namespace'])
-        tier_val = cve['tier']
-        tier = (
-            tier_val
-            if isinstance(tier_val, models.ServiceTier)
-            else models.ServiceTier(str(tier_val))
-        )
-        rec_id = store.new_id('rem')
-        summary = (
-            f"Patch {cve['cve_id']} on {dep_name} "
-            f"(score {cve['priority_score']}, tier {tier.value})"
-        )
-        patch = f"deployment: {dep_name}\nremediate_cve: {cve['cve_id']}"
-        outcome = toolset.dispatch_recommendation(
-            recommendation_id=rec_id,
-            action_type='propose_gitops_pr',
-            service_tier=tier.value,
-            target_ratio=0.10,
-            dry_run_passed=True,
-            confidence=0.88,
-            summary=summary,
-            project_id=req.project_id,
-            categories_csv='SECURITY,TECHNICAL',
-            recommended_patch_yaml=patch,
-        )
-        report_id = _record_dispatch_artifacts(
-            rec_id=rec_id,
-            run_id=run_id,
-            project_id=req.project_id,
-            cluster_name=req.cluster_name,
-            namespace=ns,
-            deployment=dep_name,
-            action_type='propose_gitops_pr',
-            service_tier=tier,
-            target_ratio=0.10,
-            confidence=0.88,
-            summary=summary,
-            branch=f"day2/secops-{str(cve['cve_id']).lower()}",
-            patch=patch,
-            outcome=outcome,
-            state=state,
-        )
-        if report_id:
-          report_ids.append(report_id)
-        findings.append(
-            models.FindingRecord(
-                finding_id=store.new_id('fnd'),
-                run_id=run_id,
-                project_id=req.project_id,
-                cluster_name=req.cluster_name,
-                namespace=ns,
-                deployment=dep_name,
-                category='cve',
-                severity='high' if float(cve['cvss_score']) >= 8.0 else 'medium',
-                summary=summary,
-                details={
-                    k: (v.value if isinstance(v, models.ServiceTier) else v)
-                    for k, v in cve.items()
-                },
-            )
-        )
 
   state.add_findings(findings)
   _sync_toolset_reports(toolset, state)
@@ -559,14 +734,18 @@ def _run_deterministic_workflow(
       tool_name=f'process:{req.workflow}',
       allowed=True,
       summary=(
-          f'run={run_id} project={req.project_id} cluster={req.cluster_name} '
+          f'run={run_id} scope={scope.scope_type.value} '
+          f'projects={len(target_projects)} services={res_types_csv} '
           f'mode={effective_mode.value} findings={len(findings)} '
           f'reports={len(report_ids)}'
       ),
   )
   run = models.ProcessRun(
       run_id=run_id,
-      project_id=req.project_id,
+      scope_type=scope.scope_type,
+      target_project_ids=target_projects,
+      organization_id=scope.organization_id,
+      resource_types=resource_types,
       cluster_name=req.cluster_name,
       workflow=req.workflow,
       execution_mode=effective_mode,
@@ -575,8 +754,9 @@ def _run_deterministic_workflow(
       started_at_utc=started_at,
       finished_at_utc=store.utc_now_iso(),
       summary=(
-          f'{len(findings)} finding(s), {len(report_ids)} report(s) recorded '
-          f'in {effective_mode.value} mode.'
+          f'{len(target_projects)} project(s), {len(resource_types)} '
+          f'service(s): {len(findings)} finding(s), {len(report_ids)} '
+          f'report(s) in {effective_mode.value} mode.'
       ),
       finding_count=len(findings),
       report_ids=tuple(report_ids),
@@ -589,9 +769,9 @@ def _record_dispatch_artifacts(
     rec_id: str,
     run_id: str,
     project_id: str,
-    cluster_name: str,
-    namespace: str,
-    deployment: str,
+    resource_type: models.ResourceType,
+    location: str,
+    resource_name: str,
     action_type: str,
     service_tier: models.ServiceTier,
     target_ratio: float,
@@ -609,7 +789,10 @@ def _record_dispatch_artifacts(
   if outcome.get('executed'):
     status = models.RemediationStatus.EXECUTED
     exec_status = str(outcome.get('execution_result', {}).get('status', 'ok'))
-  elif outcome.get('disposition') == models.RecommendationDisposition.DRY_RUN.value:
+  elif (
+      outcome.get('disposition')
+      == models.RecommendationDisposition.DRY_RUN.value
+  ):
     status = models.RemediationStatus.DRY_RUN_PREVIEW
     exec_status = 'simulated_dry_run'
   else:
@@ -622,9 +805,9 @@ def _record_dispatch_artifacts(
           remediation_id=rec_id,
           run_id=run_id,
           project_id=project_id,
-          cluster_name=cluster_name,
-          namespace=namespace,
-          deployment=deployment,
+          resource_type=resource_type,
+          location=location,
+          resource_name=resource_name,
           action_type=action_type,
           service_tier=service_tier,
           target_ratio=target_ratio,
@@ -649,22 +832,50 @@ def build_fastapi_app(
         models.ExecutionMode.NOTIFICATION_ONLY
     ),
     contacts_mode: str = 'memory',
+    inventory_mode: str = 'memory',
     default_project_id: str = models.DEFAULT_PROJECT_ID,
+    scope_type: models.ScopeType = models.ScopeType.SINGLE_PROJECT,
+    target_project_ids: tuple[str, ...] = (),
+    organization_id: str = '',
+    enabled_resource_types: tuple[models.ResourceType, ...] = (
+        models.ALL_RESOURCE_TYPES
+    ),
     dev_user_email: str = '',
     state_store: store.PlatformStateStore | None = None,
     contacts_resolver: contacts.EssentialContactsResolver | None = None,
+    resource_data_source: (
+        cloud_resources.CloudResourceDataSource | None
+    ) = None,
+    scope_resolver: cloud_resources.ProjectScopeResolver | None = None,
 ) -> fastapi.FastAPI:
   """Constructs the FastAPI service and Day-2 management web interface."""
+  initial_projects = target_project_ids or (default_project_id,)
+  initial_org = cloud_resources.normalize_organization_id(organization_id) or (
+      models.DEFAULT_ORGANIZATION_ID if inventory_mode == 'memory' else ''
+  )
+  scope_cfg = _RuntimeScopeConfig(
+      scope_type=scope_type,
+      target_project_ids=initial_projects,
+      organization_id=initial_org,
+      enabled_resource_types=cloud_resources.parse_resource_types(
+          enabled_resource_types
+      ),
+  )
   runner, gate, toolset = create_runtime(
       autonomy_level=autonomy_level,
       cluster_mode=cluster_mode,
       execution_mode=execution_mode,
       contacts_mode=contacts_mode,
+      inventory_mode=inventory_mode,
       default_project_id=default_project_id,
+      default_organization_id=initial_org,
+      known_projects=initial_projects,
       contacts_resolver=contacts_resolver,
+      resource_data_source=resource_data_source,
+      scope_resolver=scope_resolver,
   )
   state: store.PlatformStateStore = state_store or store.InMemoryStateStore()
-  api = fastapi.FastAPI(title='GKE Day-2 Agentic Platform')
+  api = fastapi.FastAPI(title='GCP Day-2 Agentic Platform')
 
   def require_user(
       request: fastapi.Request, allowed_roles: frozenset[models.UserRole]
@@ -695,8 +906,13 @@ def build_fastapi_app(
             execution_mode=gate.execution_mode,
             max_blast_radius_ratio=gate.max_blast_radius_ratio,
             min_confidence=gate.min_confidence,
+            scope_type=scope_cfg.scope_type,
+            target_project_ids=scope_cfg.target_project_ids,
+            organization_id=scope_cfg.organization_id,
+            enabled_resource_types=scope_cfg.enabled_resource_types,
             default_project_id=toolset.default_project_id,
             contacts_mode=contacts_mode,
+            inventory_mode=inventory_mode,
         )
     )
 
@@ -722,7 +938,9 @@ def build_fastapi_app(
         'status': 'ok',
         'autonomy_level': gate.configured_level.name,
         'execution_mode': gate.execution_mode.value,
+        'scope_type': scope_cfg.scope_type.value,
         'contacts_mode': contacts_mode,
+        'inventory_mode': inventory_mode,
     }
 
   @api.get('/v1/me')
@@ -730,7 +948,7 @@ def build_fastapi_app(
     user = require_user(request, _ALL_ROLES)
     return store.serialize_dataclass(user)
 
-  # --- Setup / Operating Mode Configuration ---
+  # --- Setup / Operating Mode, Scope & Services ---
   @api.get('/v1/settings')
   def get_settings(request: fastapi.Request) -> dict[str, object]:
     require_user(request, _ALL_ROLES)
@@ -741,6 +959,47 @@ def build_fastapi_app(
       req: SettingsUpdateRequest, request: fastapi.Request
   ) -> dict[str, object]:
     actor = require_user(request, _ADMIN_ROLES)
+    next_scope_type = req.scope_type or scope_cfg.scope_type
+    next_projects = (
+        tuple(p.strip() for p in req.target_project_ids if p.strip())
+        if req.target_project_ids is not None
+        else scope_cfg.target_project_ids
+    )
+    next_org = (
+        cloud_resources.normalize_organization_id(req.organization_id)
+        if req.organization_id is not None
+        else scope_cfg.organization_id
+    )
+    if (
+        req.scope_type is not None
+        or req.target_project_ids is not None
+        or req.organization_id is not None
+    ):
+      try:
+        cloud_resources.validate_scope(
+            models.EvaluationScope(
+                scope_type=next_scope_type,
+                project_ids=(
+                    ()
+                    if next_scope_type == models.ScopeType.ORGANIZATION
+                    else next_projects
+                ),
+                organization_id=(
+                    next_org
+                    if next_scope_type == models.ScopeType.ORGANIZATION
+                    else ''
+                ),
+            )
+        )
+      except ValueError as exc:
+        raise fastapi.HTTPException(status_code=422, detail=str(exc)) from exc
+      scope_cfg.scope_type = next_scope_type
+      scope_cfg.target_project_ids = next_projects
+      scope_cfg.organization_id = next_org
+    if req.enabled_resource_types is not None:
+      scope_cfg.enabled_resource_types = cloud_resources.parse_resource_types(
+          req.enabled_resource_types
+      )
     if req.autonomy_level is not None:
       gate.configured_level = _LEVEL_MAP[req.autonomy_level]
     if req.execution_mode is not None:
@@ -756,11 +1015,43 @@ def build_fastapi_app(
         agent_name=actor.email,
         tool_name='settings:update',
         allowed=True,
-        summary=f'level={updated["autonomy_level"]} mode={updated["execution_mode"]}',
+        summary=(
+            f'level={updated["autonomy_level"]} '
+            f'mode={updated["execution_mode"]} '
+            f'scope={updated["scope_type"]}'
+        ),
     )
     return updated
 
-  # --- Projects & Google Cloud Essential Contacts ---
+  # --- Scope Preview, Projects, Resources & Essential Contacts ---
+  @api.get('/v1/scope/preview')
+  def preview_scope(
+      request: fastapi.Request,
+      scope_type: models.ScopeType | None = None,
+      project_ids: str = '',
+      organization_id: str | None = None,
+  ) -> models.ScopeResolutionReport:
+    user = require_user(request, _ALL_ROLES)
+    parsed_ids = (
+        [p.strip() for p in project_ids.split(',') if p.strip()]
+        if project_ids.strip()
+        else None
+    )
+    normalized, resolved = _resolve_request_scope(
+        scope_type=scope_type,
+        project_ids=parsed_ids,
+        organization_id=organization_id,
+        defaults=scope_cfg,
+        toolset=toolset,
+        actor=user,
+    )
+    return {
+        'scope_type': normalized.scope_type.value,
+        'organization_id': normalized.organization_id,
+        'project_count': len(resolved),
+        'project_ids': resolved,
+    }
+
   @api.get('/v1/projects')
   def list_projects(request: fastapi.Request) -> dict[str, object]:
     user = require_user(request, _ALL_ROLES)
@@ -768,7 +1059,9 @@ def build_fastapi_app(
     if isinstance(toolset.data_source, gke_tools.InMemoryClusterDataSource):
       cluster_map = toolset.data_source.list_project_clusters()
     all_ids = sorted(
-        set(toolset.contacts_resolver.list_projects())
+        set(toolset.scope_resolver.list_available_projects())
+        | set(toolset.contacts_resolver.list_projects())
+        | set(scope_cfg.target_project_ids)
         | set(cluster_map)
         | {toolset.default_project_id}
     )
@@ -780,6 +1073,25 @@ def build_fastapi_app(
             for pid in all_ids
         ]
     }
+
+  @api.get('/v1/resources')
+  def list_resources(
+      request: fastapi.Request,
+      project_id: str = '',
+      resource_types: str = '',
+      location: str = '',
+  ) -> models.CloudResourceListReport:
+    user = require_user(request, _ALL_ROLES)
+    target = project_id.strip() or toolset.default_project_id
+    _check_project_access(user, target)
+    try:
+      return toolset.list_cloud_resources(
+          project_id=target,
+          resource_types_csv=resource_types,
+          location=location,
+      )
+    except ValueError as exc:
+      raise fastapi.HTTPException(status_code=422, detail=str(exc)) from exc
 
   @api.get('/v1/projects/{project_id}/contacts')
   def get_project_contacts(
@@ -855,7 +1167,8 @@ def build_fastapi_app(
       _check_project_access(user, project_id)
     runs = state.list_processes(project_id=project_id)
     if user.role != models.UserRole.ADMIN and user.assigned_projects:
-      runs = tuple(r for r in runs if r.project_id in user.assigned_projects)
+      allowed = set(user.assigned_projects)
+      runs = tuple(r for r in runs if set(r.target_project_ids) <= allowed)
     return {'processes': [store.serialize_dataclass(r) for r in runs]}
 
   @api.post('/v1/processes', status_code=201)
@@ -863,8 +1176,22 @@ def build_fastapi_app(
       req: ProcessCreateRequest, request: fastapi.Request
   ) -> dict[str, object]:
     actor = require_user(request, _OPERATOR_ROLES)
-    _check_project_access(actor, req.project_id)
-    run = _run_deterministic_workflow(req, actor, toolset, gate, state)
+    normalized, resolved_projects = _resolve_request_scope(
+        scope_type=req.scope_type,
+        project_ids=req.project_ids,
+        organization_id=req.organization_id,
+        defaults=scope_cfg,
+        toolset=toolset,
+        actor=actor,
+    )
+    res_types = cloud_resources.parse_resource_types(
+        req.resource_types
+        if req.resource_types is not None
+        else scope_cfg.enabled_resource_types
+    )
+    run = _run_deterministic_workflow(
+        req, normalized, resolved_projects, res_types, actor, toolset, gate, state
+    )
     return store.serialize_dataclass(run)
 
   @api.post('/v1/processes/{run_id}/cancel')
@@ -875,7 +1202,8 @@ def build_fastapi_app(
     existing = state.get_process(run_id)
     if existing is None:
       raise fastapi.HTTPException(status_code=404, detail='Process not found.')
-    _check_project_access(actor, existing.project_id)
+    for pid in existing.target_project_ids:
+      _check_project_access(actor, pid)
     if existing.status not in (
         models.ProcessStatus.QUEUED,
         models.ProcessStatus.RUNNING,
@@ -905,6 +1233,7 @@ def build_fastapi_app(
       request: fastapi.Request,
       project_id: str = '',
       disposition: str = '',
+      resource_type: str = '',
       q: str = '',
   ) -> dict[str, object]:
     user = require_user(request, _ALL_ROLES)
@@ -912,7 +1241,10 @@ def build_fastapi_app(
       _check_project_access(user, project_id)
     _sync_toolset_reports(toolset, state)
     reports = state.list_reports(
-        project_id=project_id, disposition=disposition, query=q
+        project_id=project_id,
+        disposition=disposition,
+        query=q,
+        resource_type=resource_type,
     )
     if user.role != models.UserRole.ADMIN and user.assigned_projects:
       reports = tuple(
@@ -950,9 +1282,7 @@ def build_fastapi_app(
       return responses.JSONResponse(
           content=report,
           headers={
-              'Content-Disposition': (
-                  f'attachment; filename="{report_id}.json"'
-              )
+              'Content-Disposition': f'attachment; filename="{report_id}.json"'
           },
       )
     return responses.PlainTextResponse(
@@ -982,9 +1312,11 @@ def build_fastapi_app(
         recommendation_id=original['recommendation_id'],
         action_type=original['action_type'],
         service_tier=original['service_tier'],
-        reason=f"Manual resend by {actor.email} (source {report_id}).",
+        reason=f'Manual resend by {actor.email} (source {report_id}).',
         summary=original['summary'],
         project_id=original['project_id'],
+        resource_type=original['resource_type'],
+        resource_name=original['resource_name'],
         categories_csv=','.join(original['contact_categories']),
         recommended_patch_yaml=original['recommended_patch_yaml'],
         requires_human_approval=original['requires_human_approval'],
@@ -998,6 +1330,7 @@ def build_fastapi_app(
         summary=(
             f'source={report_id} new={resent["report_id"]} '
             f'project={resent["project_id"]} '
+            f'service={resent["resource_type"]} '
             f'recipients={len(resent["recipients"])}'
         ),
     )
@@ -1009,12 +1342,16 @@ def build_fastapi_app(
       project_id: str = '',
       category: str = '',
       run_id: str = '',
+      resource_type: str = '',
   ) -> dict[str, object]:
     user = require_user(request, _ALL_ROLES)
     if project_id:
       _check_project_access(user, project_id)
     findings = state.list_findings(
-        project_id=project_id, category=category, run_id=run_id
+        project_id=project_id,
+        category=category,
+        run_id=run_id,
+        resource_type=resource_type,
     )
     if user.role != models.UserRole.ADMIN and user.assigned_projects:
       findings = tuple(
@@ -1035,12 +1372,17 @@ def build_fastapi_app(
   # --- Manual Remediations ---
   @api.get('/v1/remediations')
   def list_remediations(
-      request: fastapi.Request, project_id: str = '', status: str = ''
+      request: fastapi.Request,
+      project_id: str = '',
+      status: str = '',
+      resource_type: str = '',
   ) -> dict[str, object]:
     user = require_user(request, _ALL_ROLES)
     if project_id:
       _check_project_access(user, project_id)
-    items = state.list_remediations(project_id=project_id, status=status)
+    items = state.list_remediations(
+        project_id=project_id, status=status, resource_type=resource_type
+    )
     if user.role != models.UserRole.ADMIN and user.assigned_projects:
       items = tuple(i for i in items if i.project_id in user.assigned_projects)
     return {'remediations': [store.serialize_dataclass(i) for i in items]}
@@ -1076,7 +1418,10 @@ def build_fastapi_app(
         agent_name=actor.email,
         tool_name='remediation:approve',
         allowed=True,
-        summary=f'remediation={remediation_id} project={rem.project_id}',
+        summary=(
+            f'remediation={remediation_id} project={rem.project_id} '
+            f'service={rem.resource_type.value}'
+        ),
     )
     return store.serialize_dataclass(updated)
 
@@ -1120,6 +1465,8 @@ def build_fastapi_app(
         confidence=rem.confidence,
         summary=rem.summary,
         project_id=rem.project_id,
+        resource_type=rem.resource_type.value,
+        resource_name=rem.resource_name,
         repo=rem.repo,
         branch=rem.branch,
         recommended_patch_yaml=rem.recommended_patch_yaml,
@@ -1149,8 +1496,9 @@ def build_fastapi_app(
         tool_name='remediation:execute',
         allowed=bool(outcome.get('executed') or req.dry_run),
         summary=(
-            f'remediation={remediation_id} dry_run={req.dry_run} '
-            f'disposition={outcome["disposition"]} executed={outcome["executed"]}'
+            f'remediation={remediation_id} service={rem.resource_type.value} '
+            f'dry_run={req.dry_run} disposition={outcome["disposition"]} '
+            f'executed={outcome["executed"]}'
         ),
     )
     return {
@@ -1186,7 +1534,10 @@ def build_fastapi_app(
         agent_name=actor.email,
         tool_name='remediation:reject',
         allowed=True,
-        summary=f'remediation={remediation_id} project={rem.project_id}',
+        summary=(
+            f'remediation={remediation_id} project={rem.project_id} '
+            f'service={rem.resource_type.value}'
+        ),
     )
     return store.serialize_dataclass(updated)
 
@@ -1285,14 +1636,26 @@ def build_fastapi_app(
       req: Day2RunRequest, request: fastapi.Request
   ) -> Day2RunResponse:
     actor = require_user(request, _OPERATOR_ROLES)
-    target_project = (
-        req.project_id.strip()
-        if req.project_id and req.project_id.strip()
-        else toolset.default_project_id
+    normalized, resolved_projects = _resolve_request_scope(
+        scope_type=req.scope_type,
+        project_ids=req.project_ids,
+        organization_id=req.organization_id,
+        defaults=scope_cfg,
+        toolset=toolset,
+        actor=actor,
     )
-    _check_project_access(actor, target_project)
+    res_types = cloud_resources.parse_resource_types(
+        req.resource_types
+        if req.resource_types is not None
+        else scope_cfg.enabled_resource_types
+    )
+    res_values = [rt.value for rt in res_types]
     with gate.override_execution_mode(req.execution_mode) as effective_mode:
-      scoped_prompt = f'[project_id={target_project}] {req.prompt}'
+      scoped_prompt = (
+          f'[scope_type={normalized.scope_type.value} '
+          f'projects={",".join(resolved_projects)} '
+          f'resource_types={",".join(res_values)}] {req.prompt}'
+      )
       output = await run_prompt(
           runner=runner,
           user_id=req.user_id,
@@ -1303,13 +1666,13 @@ def build_fastapi_app(
     return Day2RunResponse(
         autonomy_level=gate.configured_level.name,
         execution_mode=effective_mode.value,
-        project_id=target_project,
+        scope_type=normalized.scope_type.value,
+        project_ids=list(resolved_projects),
+        resource_types=res_values,
         response_text=output,
         audit_events=len(gate.audit_log),
         admin_reports_sent=sum(
-            1
-            for r in toolset.admin_reports
-            if r['delivery_status'] == 'sent'
+            1 for r in toolset.admin_reports if r['delivery_status'] == 'sent'
         ),
     )
 
@@ -1321,10 +1684,17 @@ def main(argv: Sequence[str]) -> None:
     raise app.UsageError(f'Unexpected positional arguments: {argv[1:]}')
   level = _LEVEL_MAP[_AUTONOMY_LEVEL.value]
   exec_mode = models.ExecutionMode(_EXECUTION_MODE.value)
+  scope_type = models.ScopeType(_SCOPE_TYPE.value)
   default_project = (
       _DEFAULT_PROJECT_ID.value.strip()
       or os.environ.get('GOOGLE_CLOUD_PROJECT', '').strip()
       or models.DEFAULT_PROJECT_ID
+  )
+  target_projects = tuple(
+      p.strip() for p in _TARGET_PROJECT_IDS.value.split(',') if p.strip()
+  ) or (default_project,)
+  enabled_resources = cloud_resources.parse_resource_types(
+      _RESOURCE_TYPES.value.split(',')
   )
   if _MODE.value == 'server':
     api = build_fastapi_app(
@@ -1332,7 +1702,12 @@ def main(argv: Sequence[str]) -> None:
         cluster_mode=_CLUSTER_MODE.value,
         execution_mode=exec_mode,
         contacts_mode=_CONTACTS_MODE.value,
+        inventory_mode=_INVENTORY_MODE.value,
         default_project_id=default_project,
+        scope_type=scope_type,
+        target_project_ids=target_projects,
+        organization_id=_ORGANIZATION_ID.value,
+        enabled_resource_types=enabled_resources,
         dev_user_email=_DEV_USER_EMAIL.value,
     )
     uvicorn.run(api, host='0.0.0.0', port=_PORT.value)
@@ -1343,15 +1718,17 @@ def main(argv: Sequence[str]) -> None:
       cluster_mode=_CLUSTER_MODE.value,
       execution_mode=exec_mode,
       contacts_mode=_CONTACTS_MODE.value,
+      inventory_mode=_INVENTORY_MODE.value,
       default_project_id=default_project,
+      default_organization_id=_ORGANIZATION_ID.value,
+      known_projects=target_projects,
   )
   logging.info(
-      'Running GKE Day-2 CLI project=%s level=%s execution_mode=%s '
-      'contacts_mode=%s',
-      default_project,
+      'Running GCP Day-2 CLI scope=%s level=%s mode=%s services=%s',
+      scope_type.value,
       gate.configured_level.name,
       gate.execution_mode.value,
-      _CONTACTS_MODE.value,
+      ','.join(rt.value for rt in enabled_resources),
   )
   result = asyncio.run(
       run_prompt(runner, 'cli-user', 'cli-session', _PROMPT.value)

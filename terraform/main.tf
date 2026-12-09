@@ -14,6 +14,43 @@ provider "google" {
   region  = var.region
 }
 
+locals {
+  readonly_evaluation_roles = [
+    "roles/container.viewer",
+    "roles/cloudsql.viewer",
+    "roles/compute.viewer",
+    "roles/dataproc.viewer",
+    "roles/aiplatform.viewer",
+    "roles/cloudasset.viewer",
+    "roles/monitoring.viewer",
+    "roles/logging.viewer",
+    "roles/essentialcontacts.viewer",
+  ]
+
+  host_runtime_roles = toset(concat(local.readonly_evaluation_roles, [
+    "roles/artifactregistry.reader",
+    "roles/aiplatform.user",
+  ]))
+
+  extra_target_projects = var.scope_type == "multi_project" ? toset([
+    for pid in var.target_project_ids : pid if pid != var.project_id
+  ]) : toset([])
+
+  multi_project_role_pairs = {
+    for pair in setproduct(local.extra_target_projects, toset(local.readonly_evaluation_roles)) :
+    "${pair[0]}::${pair[1]}" => {
+      project = pair[0]
+      role    = pair[1]
+    }
+  }
+
+  org_evaluation_roles = var.scope_type == "organization" && var.organization_id != "" ? toset(concat(local.readonly_evaluation_roles, [
+    "roles/resourcemanager.organizationViewer",
+  ])) : toset([])
+
+  effective_target_projects = length(var.target_project_ids) > 0 ? var.target_project_ids : [var.project_id]
+}
+
 # 1. Artifact Registry for the Day-2 ADK platform image
 resource "google_artifact_registry_repository" "day2_repo" {
   location      = var.region
@@ -22,29 +59,34 @@ resource "google_artifact_registry_repository" "day2_repo" {
   format        = "DOCKER"
 }
 
-# 2. Least-privilege Service Account for L0 Read-Only Diagnosis & Essential Contacts lookup
-# Note: Bind roles/essentialcontacts.viewer at the folder or organization level when
-# auditing multiple projects or inheriting parent Essential Contacts.
+# 2. Least-privilege Service Account for L0 Read-Only Multi-Service Diagnosis
 resource "google_service_account" "day2_observer" {
   account_id   = "day2-adk-observer"
-  display_name = "GKE Day-2 ADK Observer (L0 Read-Only)"
+  display_name = "GCP Day-2 ADK Observer (L0 Read-Only)"
 }
 
 resource "google_project_iam_member" "observer_roles" {
-  for_each = toset([
-    "roles/container.viewer",
-    "roles/monitoring.viewer",
-    "roles/logging.viewer",
-    "roles/artifactregistry.reader",
-    "roles/aiplatform.user",
-    "roles/essentialcontacts.viewer",
-  ])
-  project = var.project_id
-  role    = each.value
-  member  = "serviceAccount:${google_service_account.day2_observer.email}"
+  for_each = local.host_runtime_roles
+  project  = var.project_id
+  role     = each.value
+  member   = "serviceAccount:${google_service_account.day2_observer.email}"
 }
 
-# 3. Pub/Sub topics for GKE Day-2 triggers and per-project Essential Contacts reports
+resource "google_project_iam_member" "multi_project_observer_roles" {
+  for_each = local.multi_project_role_pairs
+  project  = each.value.project
+  role     = each.value.role
+  member   = "serviceAccount:${google_service_account.day2_observer.email}"
+}
+
+resource "google_organization_iam_member" "org_observer_roles" {
+  for_each = local.org_evaluation_roles
+  org_id   = var.organization_id
+  role     = each.value
+  member   = "serviceAccount:${google_service_account.day2_observer.email}"
+}
+
+# 3. Pub/Sub topics for Day-2 triggers and per-project Essential Contacts reports
 resource "google_pubsub_topic" "day2_events" {
   name = "gke-day2-events"
 }
@@ -59,7 +101,11 @@ resource "google_cloud_run_v2_service" "day2_runtime" {
   location = var.region
   ingress  = "INGRESS_TRAFFIC_INTERNAL_ONLY"
 
-  depends_on = [google_project_iam_member.observer_roles]
+  depends_on = [
+    google_project_iam_member.observer_roles,
+    google_project_iam_member.multi_project_observer_roles,
+    google_organization_iam_member.org_observer_roles,
+  ]
 
   template {
     service_account = google_service_account.day2_observer.email
@@ -73,7 +119,12 @@ resource "google_cloud_run_v2_service" "day2_runtime" {
         "--mode=server",
         "--autonomy_level=${var.autonomy_level}",
         "--execution_mode=${var.execution_mode}",
+        "--scope_type=${var.scope_type}",
+        "--target_project_ids=${join(",", local.effective_target_projects)}",
+        "--organization_id=${var.organization_id}",
+        "--resource_types=${join(",", var.resource_types)}",
         "--cluster_mode=${var.cluster_mode}",
+        "--inventory_mode=${var.inventory_mode}",
         "--contacts_mode=${var.contacts_mode}",
         "--default_project_id=${var.project_id}",
       ]
@@ -82,7 +133,6 @@ resource "google_cloud_run_v2_service" "day2_runtime" {
         name  = "GOOGLE_GENAI_USE_VERTEXAI"
         value = "true"
       }
-
       env {
         name  = "GOOGLE_CLOUD_PROJECT"
         value = var.project_id
@@ -135,7 +185,7 @@ resource "google_pubsub_subscription" "day2_push" {
   }
 }
 
-# 6. Daily scheduled Drift + FinOps + CVE audit pinned to notification_only
+# 6. Daily scheduled multi-service audit pinned to notification_only
 resource "google_cloud_scheduler_job" "daily_day2_audit" {
   name      = "gke-day2-daily-audit"
   region    = var.region
@@ -146,11 +196,14 @@ resource "google_cloud_scheduler_job" "daily_day2_audit" {
     http_method = "POST"
     uri         = "${google_cloud_run_v2_service.day2_runtime.uri}/v1/day2/run"
     body = base64encode(jsonencode({
-      user_id        = "cloud-scheduler"
-      session_id     = "daily-audit"
-      project_id     = var.project_id
-      execution_mode = "notification_only"
-      prompt         = "Run drift, FinOps rightsizing, and reachable CVE audit on cluster ${var.gke_cluster_name} and report to project Essential Contacts."
+      user_id         = "cloud-scheduler"
+      session_id      = "daily-audit"
+      scope_type      = var.scope_type
+      project_ids     = var.scope_type == "organization" ? [] : local.effective_target_projects
+      organization_id = var.scope_type == "organization" ? var.organization_id : ""
+      resource_types  = var.resource_types
+      execution_mode  = "notification_only"
+      prompt          = "Run drift, FinOps rightsizing, and security evaluations across enabled GCP services and deliver reports per project to Essential Contacts."
     }))
     headers = {
       "Content-Type" = "application/json"

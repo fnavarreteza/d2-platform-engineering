@@ -83,18 +83,49 @@
       filter.appendChild(opt);
     });
     filter.value = prevFilter;
-    syncDefaultCluster();
   }
 
-  function syncDefaultCluster() {
-    const selected = state.projects.find((p) => p.project_id === $('proc-project').value);
-    if (selected && selected.clusters.length > 0) {
-      $('proc-cluster').value = selected.clusters[0];
+  function checkedValues(name) {
+    return Array.from(document.querySelectorAll(`input[name="${name}"]:checked`)).map((n) => n.value);
+  }
+
+  function setCheckedValues(name, values) {
+    const allowed = new Set(values || []);
+    document.querySelectorAll(`input[name="${name}"]`).forEach((n) => {
+      n.checked = allowed.has(n.value);
+    });
+  }
+
+  function toggleSettingsScopeInputs() {
+    const isOrg = $('setting-scope-type').value === 'organization';
+    $('setting-projects-wrap').classList.toggle('hidden', isOrg);
+    $('setting-org-wrap').classList.toggle('hidden', !isOrg);
+  }
+
+  function toggleProcessScopeInputs() {
+    const scope = $('proc-scope-type').value;
+    $('proc-single-wrap').classList.toggle('hidden', scope !== 'single_project');
+    $('proc-multi-wrap').classList.toggle('hidden', scope !== 'multi_project');
+    $('proc-org-wrap').classList.toggle('hidden', scope !== 'organization');
+  }
+
+  function readProcessScopePayload() {
+    const scopeType = $('proc-scope-type').value;
+    if (scopeType === 'single_project') {
+      return { scope_type: scopeType, project_ids: [$('proc-project').value].filter(Boolean), organization_id: '' };
     }
+    if (scopeType === 'multi_project') {
+      const ids = $('proc-project-ids').value.split(',').map((s) => s.trim()).filter(Boolean);
+      return { scope_type: scopeType, project_ids: ids, organization_id: '' };
+    }
+    return { scope_type: scopeType, project_ids: [], organization_id: $('proc-org-id').value.trim() };
   }
 
   function renderSettings(settings) {
     state.settings = settings;
+    $('active-scope-badge').textContent = settings.scope_type === 'organization'
+      ? `scope: org/${settings.organization_id}`
+      : `scope: ${settings.scope_type}`;
     $('active-mode-badge').textContent = `mode: ${settings.execution_mode}`;
     $('active-mode-badge').className = modeBadgeClass(settings.execution_mode);
     $('active-level-badge').textContent = `level: ${settings.autonomy_level}`;
@@ -106,6 +137,17 @@
     $('setting-confidence').value = settings.min_confidence;
     $('setting-blast-radius').value = settings.max_blast_radius_ratio;
     $('setting-project').value = settings.default_project_id;
+    $('setting-scope-type').value = settings.scope_type;
+    $('setting-target-projects').value = (settings.target_project_ids || []).join(',');
+    $('setting-org-id').value = settings.organization_id || '';
+    setCheckedValues('setting_resource_type', settings.enabled_resource_types);
+    toggleSettingsScopeInputs();
+    if (!$('proc-org-id').value && settings.organization_id) {
+      $('proc-org-id').value = settings.organization_id;
+    }
+    if (!$('proc-project-ids').value && settings.target_project_ids) {
+      $('proc-project-ids').value = settings.target_project_ids.join(',');
+    }
   }
 
   function emptyRow(colspan, message) {
@@ -126,13 +168,16 @@
     }
     data.processes.forEach((run) => {
       const tr = document.createElement('tr');
+      const scopeLabel = run.scope_type === 'organization'
+        ? `org/${run.organization_id} (${run.target_project_ids.length})`
+        : (run.target_project_ids || []).join(', ');
       tr.append(
         el('td', '', run.run_id),
-        el('td', '', `${run.project_id} / ${run.cluster_name}`),
+        el('td', '', scopeLabel),
+        el('td', '', (run.resource_types || []).join(', ')),
         el('td', '', run.workflow),
         (() => { const td = document.createElement('td'); td.appendChild(el('span', modeBadgeClass(run.execution_mode), run.execution_mode)); return td; })(),
         (() => { const td = document.createElement('td'); td.appendChild(el('span', statusBadgeClass(run.status), run.status)); return td; })(),
-        el('td', '', run.initiated_by),
         el('td', '', run.summary),
         (() => {
           const td = document.createElement('td');
@@ -158,8 +203,8 @@
   }
 
   function openReportDetail(report) {
-    $('report-detail-title').textContent = `Report ${report.report_id} (${report.project_id})`;
-    $('report-detail-meta').textContent = `Disposition: ${report.disposition} · Delivery: ${report.delivery_status} · Categories: ${report.contact_categories.join(', ')} · Recipients: ${report.recipients.join(', ') || 'none'}`;
+    $('report-detail-title').textContent = `Report ${report.report_id} (${report.project_id} · ${report.resource_type})`;
+    $('report-detail-meta').textContent = `Resource: ${report.resource_name || 'n/a'} · Disposition: ${report.disposition} · Delivery: ${report.delivery_status} · Categories: ${report.contact_categories.join(', ')} · Recipients: ${report.recipients.join(', ') || 'none'}`;
     $('report-detail-reason').textContent = `${report.summary} — ${report.reason}`;
     $('report-detail-patch').textContent = report.recommended_patch_yaml || '# No patch payload attached.';
     $('report-download-md').href = `/v1/reports/${encodeURIComponent(report.report_id)}/export?format=md`;
@@ -170,6 +215,7 @@
   async function loadReports() {
     const params = new URLSearchParams();
     if ($('report-filter-project').value) params.set('project_id', $('report-filter-project').value);
+    if ($('report-filter-service').value) params.set('resource_type', $('report-filter-service').value);
     if ($('report-filter-disposition').value) params.set('disposition', $('report-filter-disposition').value);
     if ($('report-filter-query').value.trim()) params.set('q', $('report-filter-query').value.trim());
     const data = await api(`/v1/reports?${params.toString()}`);
@@ -209,9 +255,9 @@
       tr.append(
         el('td', '', rep.report_id),
         el('td', '', rep.project_id),
+        el('td', '', `${rep.resource_type} / ${rep.resource_name || 'n/a'}`),
         el('td', '', rep.service_tier),
         statusTd,
-        el('td', '', (rep.contact_categories || []).join(', ')),
         el('td', '', (rep.recipients || []).join(', ') || 'none'),
         el('td', '', rep.summary),
         actionsTd
@@ -221,8 +267,10 @@
   }
 
   async function loadResults() {
-    const category = $('result-filter-category').value;
-    const qs = category ? `?category=${encodeURIComponent(category)}` : '';
+    const params = new URLSearchParams();
+    if ($('result-filter-category').value) params.set('category', $('result-filter-category').value);
+    if ($('result-filter-service').value) params.set('resource_type', $('result-filter-service').value);
+    const qs = params.toString() ? `?${params.toString()}` : '';
     const data = await api(`/v1/results${qs}`);
     const body = $('results-body');
     body.replaceChildren();
@@ -234,8 +282,8 @@
       const tr = document.createElement('tr');
       tr.append(
         el('td', '', f.project_id),
-        el('td', '', `${f.cluster_name} / ${f.namespace}`),
-        el('td', '', f.deployment),
+        el('td', '', f.resource_type),
+        el('td', '', `${f.location} / ${f.resource_name}`),
         el('td', '', f.category),
         el('td', '', f.severity),
         el('td', '', f.summary)
@@ -269,10 +317,14 @@
   }
 
   async function loadRemediations() {
+    const params = new URLSearchParams();
     const status = $('rem-filter-status').value;
-    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    const service = $('rem-filter-service').value;
+    if (status) params.set('status', status);
+    if (service) params.set('resource_type', service);
+    const qs = params.toString() ? `?${params.toString()}` : '';
     const data = await api(`/v1/remediations${qs}`);
-    if (!status) {
+    if (!status && !service) {
       const pendingCount = data.remediations.filter((r) => r.status === 'pending_review' || r.status === 'approved').length;
       $('kpi-pending').textContent = String(pendingCount);
     }
@@ -353,7 +405,7 @@
       controlsTd.appendChild(wrap);
       tr.append(
         el('td', '', rem.remediation_id),
-        el('td', '', `${rem.project_id} / ${rem.deployment}`),
+        el('td', '', `${rem.project_id} / ${rem.resource_type} / ${rem.resource_name}`),
         el('td', '', rem.service_tier),
         el('td', '', String(rem.confidence)),
         statusTd,
@@ -500,10 +552,27 @@
       });
     });
 
-    $('proc-project').addEventListener('change', syncDefaultCluster);
+    $('setting-scope-type').addEventListener('change', toggleSettingsScopeInputs);
+    $('proc-scope-type').addEventListener('change', toggleProcessScopeInputs);
+    $('proc-preview-scope-btn').addEventListener('click', async () => {
+      const scope = readProcessScopePayload();
+      const params = new URLSearchParams({ scope_type: scope.scope_type });
+      if (scope.project_ids.length) params.set('project_ids', scope.project_ids.join(','));
+      if (scope.organization_id) params.set('organization_id', scope.organization_id);
+      try {
+        const preview = await api(`/v1/scope/preview?${params.toString()}`);
+        $('proc-scope-preview').textContent = `${preview.project_count} project(s): ${preview.project_ids.join(', ')}`;
+      } catch (err) {
+        $('proc-scope-preview').textContent = '';
+        showBanner(err.message, true);
+      }
+    });
     $('report-filter-btn').addEventListener('click', () => loadReports().catch((e) => showBanner(e.message, true)));
+    $('report-filter-service').addEventListener('change', () => loadReports().catch((e) => showBanner(e.message, true)));
     $('result-filter-category').addEventListener('change', () => loadResults().catch((e) => showBanner(e.message, true)));
+    $('result-filter-service').addEventListener('change', () => loadResults().catch((e) => showBanner(e.message, true)));
     $('rem-filter-status').addEventListener('change', () => loadRemediations().catch((e) => showBanner(e.message, true)));
+    $('rem-filter-service').addEventListener('change', () => loadRemediations().catch((e) => showBanner(e.message, true)));
     $('contacts-refresh-btn').addEventListener('click', () => loadContacts().catch((e) => showBanner(e.message, true)));
     $('contacts-project').addEventListener('change', () => loadContacts().catch((e) => showBanner(e.message, true)));
     $('report-close-detail').addEventListener('click', () => $('report-detail-card').classList.add('hidden'));
@@ -511,6 +580,8 @@
     $('settings-form').addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const checked = document.querySelector('input[name="execution_mode"]:checked');
+      const targetIds = $('setting-target-projects').value.split(',').map((s) => s.trim()).filter(Boolean);
+      const services = checkedValues('setting_resource_type');
       try {
         const updated = await api('/v1/settings', {
           method: 'PATCH',
@@ -520,10 +591,14 @@
             min_confidence: Number($('setting-confidence').value),
             max_blast_radius_ratio: Number($('setting-blast-radius').value),
             default_project_id: $('setting-project').value.trim(),
+            scope_type: $('setting-scope-type').value,
+            target_project_ids: targetIds,
+            organization_id: $('setting-org-id').value.trim(),
+            enabled_resource_types: services,
           }),
         });
         renderSettings(updated);
-        showBanner(`Saved setup: level=${updated.autonomy_level}, mode=${updated.execution_mode}.`);
+        showBanner(`Saved setup: scope=${updated.scope_type}, level=${updated.autonomy_level}, mode=${updated.execution_mode}.`);
         await loadAudit();
       } catch (err) {
         showBanner(err.message, true);
@@ -534,15 +609,19 @@
       ev.preventDefault();
       try {
         const modeVal = $('proc-mode').value || null;
+        const scope = readProcessScopePayload();
         const run = await api('/v1/processes', {
           method: 'POST',
           body: JSON.stringify({
-            project_id: $('proc-project').value,
+            scope_type: scope.scope_type,
+            project_ids: scope.project_ids,
+            organization_id: scope.organization_id,
+            resource_types: checkedValues('proc_resource_type'),
+            location: $('proc-location').value.trim(),
             cluster_name: $('proc-cluster').value.trim(),
-            namespace: $('proc-namespace').value.trim(),
             workflow: $('proc-workflow').value,
             execution_mode: modeVal,
-            desired_manifests_json: $('proc-manifests').value.trim(),
+            desired_specs_json: $('proc-manifests').value.trim(),
           }),
         });
         showBanner(`Completed ${run.run_id}: ${run.summary}`);

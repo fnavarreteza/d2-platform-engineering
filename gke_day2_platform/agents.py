@@ -29,7 +29,7 @@ def build_day2_platform_agent(
           'Call query_gke_metrics for the target GKE deployment and summarize '
           'SLO anomalies concisely.'
       ),
-      tools=[toolset.query_gke_metrics],
+      tools=[toolset.query_gke_metrics, toolset.query_resource_metrics],
       output_key='sre_metrics_summary',
       before_tool_callback=callback,
   )
@@ -42,7 +42,7 @@ def build_day2_platform_agent(
           'Call query_gke_logs for the target GKE deployment and highlight '
           'timeouts, OOMKilled signals, or readiness failures.'
       ),
-      tools=[toolset.query_gke_logs],
+      tools=[toolset.query_gke_logs, toolset.query_resource_logs],
       output_key='sre_logs_summary',
       before_tool_callback=callback,
   )
@@ -75,7 +75,7 @@ def build_day2_platform_agent(
           '{sre_rollouts_summary?} into a structured root-cause hypothesis, '
           'blast-radius assessment, and safe next action.'
       ),
-      tools=[toolset.list_gke_deployments],
+      tools=[toolset.list_gke_deployments, toolset.list_cloud_resources],
       before_tool_callback=callback,
   )
 
@@ -90,11 +90,18 @@ def build_day2_platform_agent(
       model=pro_model,
       description='Detects GKE manifest drift and drafts GitOps patches.',
       instruction=(
-          'Use list_gke_deployments and detect_gke_manifest_drift to identify '
-          'configuration drift, then draft a minimal YAML/JSON reconciliation '
-          'patch obeying blast-radius limits.'
+          'Use list_gke_deployments, list_cloud_resources, '
+          'detect_gke_manifest_drift, and detect_resource_drift to identify '
+          'configuration drift across GKE, Cloud SQL, GCE, Dataproc, and '
+          'Vertex AI, then draft a minimal YAML/JSON reconciliation patch '
+          'obeying blast-radius limits.'
       ),
-      tools=[toolset.list_gke_deployments, toolset.detect_gke_manifest_drift],
+      tools=[
+          toolset.list_gke_deployments,
+          toolset.list_cloud_resources,
+          toolset.detect_gke_manifest_drift,
+          toolset.detect_resource_drift,
+      ],
       output_key='draft_drift_patch',
       before_tool_callback=callback,
   )
@@ -105,13 +112,13 @@ def build_day2_platform_agent(
       description='Validates drift patches across dry_run, notify, or auto.',
       instruction=(
           'Evaluate {draft_drift_patch?} via dispatch_recommendation with the '
-          'workload project_id. Under automatic mode, dispatch_recommendation '
-          'proposes the GitOps PR when PolicyGate and confidence permit; under '
-          'notification_only (or policy downgrade) it delivers a report to the '
-          'project Essential Contacts; under dry_run it records a simulated '
-          'preview without mutating or notifying. Call exit_loop once '
-          'dispatched, or return violated_rules if refining within max '
-          'iterations.'
+          'workload project_id, resource_type, and resource_name. Under '
+          'automatic mode, dispatch_recommendation proposes the GitOps PR when '
+          'PolicyGate and confidence permit; under notification_only (or '
+          'policy downgrade) it delivers a report to the project Essential '
+          'Contacts; under dry_run it records a simulated preview without '
+          'mutating or notifying. Call exit_loop once dispatched, or return '
+          'violated_rules if refining within max iterations.'
       ),
       tools=[
           toolset.validate_change_against_policy,
@@ -135,10 +142,15 @@ def build_day2_platform_agent(
       model=flash_model,
       description='Analyzes P95 GKE CPU/memory utilization for rightsizing.',
       instruction=(
-          'Call analyze_finops_rightsizing for the cluster/namespace and rank '
-          'workloads by potential CPU and memory savings.'
+          'Call evaluate_scope_finops (or analyze_finops_rightsizing for a '
+          'single GKE cluster) across single_project, multi_project, or '
+          'organization scope covering GKE, Cloud SQL, GCE, Dataproc, and '
+          'Vertex AI, ranking workloads by potential CPU and memory savings.'
       ),
-      tools=[toolset.analyze_finops_rightsizing],
+      tools=[
+          toolset.evaluate_scope_finops,
+          toolset.analyze_finops_rightsizing,
+      ],
       output_key='finops_recommendations',
       before_tool_callback=callback,
   )
@@ -174,14 +186,18 @@ def build_day2_platform_agent(
       model=pro_model,
       description='Prioritizes reachable CVEs and routes fixes or reports.',
       instruction=(
-          'Call prioritize_reachable_cves and list_gke_deployments to rank '
-          'vulnerabilities by internet exposure and service tier. Pass '
-          'project_id and category SECURITY,TECHNICAL to '
+          'Call evaluate_scope_security (or prioritize_reachable_cves for a '
+          'single GKE cluster) and list_cloud_resources across GKE, Cloud SQL, '
+          'GCE, Dataproc, and Vertex AI to rank vulnerabilities and posture '
+          'issues by exposure and tier. Pass project_id, resource_type, '
+          'resource_name, and category SECURITY,TECHNICAL to '
           'dispatch_recommendation to honor dry_run, notification_only '
-          '(project Essential Contacts), or automatic bounded execution.'
+          '(per-project Essential Contacts), or automatic bounded execution.'
       ),
       tools=[
+          toolset.evaluate_scope_security,
           toolset.prioritize_reachable_cves,
+          toolset.list_cloud_resources,
           toolset.list_gke_deployments,
           toolset.validate_change_against_policy,
           toolset.dispatch_recommendation,
@@ -193,18 +209,23 @@ def build_day2_platform_agent(
   return agents.LlmAgent(
       name='day2_orchestrator',
       model=flash_model,
-      description='Primary Day-2 control-plane router for GKE Deployments.',
+      description=(
+          'Primary Day-2 control-plane router across GKE, Cloud SQL, GCE, '
+          'Dataproc, and Vertex AI for project, multi-project, or org scopes.'
+      ),
       instruction=(
-          'You are the Day-2 Engineering Control Plane Orchestrator for GKE '
-          'Deployments. Classify the user or webhook intent and delegate to '
-          'the appropriate specialist agent: sre_triage_pipeline for incidents/'
-          'latency/5xx, drift_iac_loop for GitOps drift, finops_pipeline for '
-          'rightsizing/cost optimization, or secops_cve_agent for CVEs and '
-          'upgrades. Use list_project_essential_contacts when asked who '
-          'receives reports for a GCP project, and always preserve the active '
-          'execution mode (dry_run, notification_only, or automatic).'
+          'You are the Day-2 Engineering Control Plane Orchestrator for GCP '
+          'workloads (GKE, Cloud SQL, GCE, Dataproc, and Vertex AI). Use '
+          'resolve_scope_projects to expand single_project, multi_project, or '
+          'organization targets, delegate to sre_triage_pipeline, '
+          'drift_iac_loop, finops_pipeline, or secops_cve_agent, use '
+          'list_project_essential_contacts when asked who receives a project '
+          'report, and deliver reports per project under the active execution '
+          'mode (dry_run, notification_only, or automatic).'
       ),
       tools=[
+          toolset.resolve_scope_projects,
+          toolset.list_cloud_resources,
           toolset.list_project_essential_contacts,
           toolset.publish_admin_report,
       ],

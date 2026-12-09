@@ -119,6 +119,14 @@ body {
 
 label { display: flex; flex-direction: column; gap: 4px; font-weight: 500; font-size: 12px; }
 .inline-check { flex-direction: row; align-items: center; font-weight: 400; }
+.check-grid {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
 
 input, select, textarea {
   padding: 7px 10px;

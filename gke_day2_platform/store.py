@@ -44,7 +44,11 @@ class PlatformStateStore(Protocol):
     ...
 
   def list_findings(
-      self, project_id: str = '', category: str = '', run_id: str = ''
+      self,
+      project_id: str = '',
+      category: str = '',
+      run_id: str = '',
+      resource_type: str = '',
   ) -> tuple[models.FindingRecord, ...]:
     ...
 
@@ -55,7 +59,11 @@ class PlatformStateStore(Protocol):
     ...
 
   def list_reports(
-      self, project_id: str = '', disposition: str = '', query: str = ''
+      self,
+      project_id: str = '',
+      disposition: str = '',
+      query: str = '',
+      resource_type: str = '',
   ) -> tuple[models.AdminReportDict, ...]:
     ...
 
@@ -70,7 +78,10 @@ class PlatformStateStore(Protocol):
     ...
 
   def list_remediations(
-      self, project_id: str = '', status: str = ''
+      self,
+      project_id: str = '',
+      status: str = '',
+      resource_type: str = '',
   ) -> tuple[models.RemediationRecord, ...]:
     ...
 
@@ -114,7 +125,7 @@ class InMemoryStateStore:
     items = [
         run
         for run in self._processes.values()
-        if not project_id or run.project_id == project_id
+        if not project_id or project_id in run.target_project_ids
     ]
     return tuple(reversed(items))
 
@@ -129,7 +140,11 @@ class InMemoryStateStore:
     self._findings.extend(findings)
 
   def list_findings(
-      self, project_id: str = '', category: str = '', run_id: str = ''
+      self,
+      project_id: str = '',
+      category: str = '',
+      run_id: str = '',
+      resource_type: str = '',
   ) -> tuple[models.FindingRecord, ...]:
     items = [
         f
@@ -137,6 +152,7 @@ class InMemoryStateStore:
         if (not project_id or f.project_id == project_id)
         and (not category or f.category == category)
         and (not run_id or f.run_id == run_id)
+        and (not resource_type or f.resource_type.value == resource_type)
     ]
     return tuple(reversed(items))
 
@@ -147,7 +163,11 @@ class InMemoryStateStore:
     return self._reports.get(report_id)
 
   def list_reports(
-      self, project_id: str = '', disposition: str = '', query: str = ''
+      self,
+      project_id: str = '',
+      disposition: str = '',
+      query: str = '',
+      resource_type: str = '',
   ) -> tuple[models.AdminReportDict, ...]:
     needle = query.strip().lower()
     items = []
@@ -156,9 +176,13 @@ class InMemoryStateStore:
         continue
       if disposition and report['disposition'] != disposition:
         continue
+      if resource_type and report.get('resource_type', 'gke') != resource_type:
+        continue
       if needle and needle not in (
           f"{report['summary']} {report['recommendation_id']} "
-          f"{report['project_id']} {' '.join(report['recipients'])}".lower()
+          f"{report['project_id']} {report.get('resource_type', '')} "
+          f"{report.get('resource_name', '')} "
+          f"{' '.join(report['recipients'])}".lower()
       ):
         continue
       items.append(report)
@@ -176,13 +200,17 @@ class InMemoryStateStore:
     return self._remediations.get(remediation_id)
 
   def list_remediations(
-      self, project_id: str = '', status: str = ''
+      self,
+      project_id: str = '',
+      status: str = '',
+      resource_type: str = '',
   ) -> tuple[models.RemediationRecord, ...]:
     items = [
         rem
         for rem in self._remediations.values()
         if (not project_id or rem.project_id == project_id)
         and (not status or rem.status.value == status)
+        and (not resource_type or rem.resource_type.value == resource_type)
     ]
     return tuple(reversed(items))
 
@@ -216,20 +244,25 @@ def _normalize_value(value: object) -> object:
 
 
 def _default_users() -> tuple[models.ConsoleUser, ...]:
+  all_projects = (
+      'example-platform-pilot',
+      'example-payments-prod',
+      'example-analytics-prod',
+  )
   return (
       models.ConsoleUser(
           user_id='usr-admin',
           email='admin@example.com',
           display_name='Platform Admin',
           role=models.UserRole.ADMIN,
-          assigned_projects=('example-platform-pilot', 'example-payments-prod'),
+          assigned_projects=all_projects,
       ),
       models.ConsoleUser(
           user_id='usr-operator',
           email='operator@example.com',
           display_name='SRE Operator',
           role=models.UserRole.OPERATOR,
-          assigned_projects=('example-platform-pilot', 'example-payments-prod'),
+          assigned_projects=all_projects,
       ),
       models.ConsoleUser(
           user_id='usr-viewer',

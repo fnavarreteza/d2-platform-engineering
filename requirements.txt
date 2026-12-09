@@ -1,5 +1,6 @@
 google-adk>=1.0.0
 google-genai>=1.0.0
+google-cloud-asset>=4.5.0
 google-cloud-essential-contacts>=1.15.0
 absl-py>=2.1.0
 fastapi>=0.115.0

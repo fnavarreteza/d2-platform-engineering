@@ -9,10 +9,11 @@
 <body>
   <header class="topbar">
     <div>
-      <h1>GKE Day-2 Engineering Platform</h1>
-      <p class="subtitle">Gemini + Google ADK · Bounded Autonomy Control Plane</p>
+      <h1>GCP Day-2 Engineering Platform</h1>
+      <p class="subtitle">Gemini + Google ADK · GKE, Cloud SQL, GCE, Dataproc &amp; Vertex AI</p>
     </div>
     <div class="topbar-meta">
+      <span id="active-scope-badge" class="badge badge-neutral">scope: --</span>
       <span id="active-mode-badge" class="badge badge-notify">mode: --</span>
       <span id="active-level-badge" class="badge badge-neutral">level: --</span>
       <span id="current-user-label" class="user-pill">Not signed in</span>
@@ -81,7 +82,32 @@
               Default GCP Project ID
               <input id="setting-project" type="text" required>
             </label>
+            <label>
+              Default Scope
+              <select id="setting-scope-type">
+                <option value="single_project">Single Project</option>
+                <option value="multi_project">Multiple Projects</option>
+                <option value="organization">Entire Organization</option>
+              </select>
+            </label>
+            <label id="setting-projects-wrap">
+              Target Project IDs (comma-separated)
+              <input id="setting-target-projects" type="text" placeholder="example-platform-pilot,example-payments-prod">
+            </label>
+            <label id="setting-org-wrap" class="hidden">
+              GCP Organization ID
+              <input id="setting-org-id" type="text" placeholder="123456789012">
+            </label>
           </div>
+
+          <fieldset class="check-grid">
+            <legend>Enabled GCP Services</legend>
+            <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="gke"> GKE</label>
+            <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="cloud_sql"> Cloud SQL</label>
+            <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="gce"> GCE</label>
+            <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="dataproc"> Dataproc</label>
+            <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="vertex_ai"> Vertex AI</label>
+          </fieldset>
 
           <div class="actions">
             <button type="submit" class="btn btn-primary" data-requires="admin">Save Setup</button>
@@ -96,16 +122,32 @@
         <form id="process-form" class="form-stack">
           <div class="form-grid">
             <label>
+              Evaluation Scope
+              <select id="proc-scope-type">
+                <option value="single_project">Single Project</option>
+                <option value="multi_project">Multiple Projects</option>
+                <option value="organization">Entire Organization</option>
+              </select>
+            </label>
+            <label id="proc-single-wrap">
               GCP Project
               <select id="proc-project"></select>
             </label>
-            <label>
-              GKE Cluster
-              <input id="proc-cluster" type="text" placeholder="prod-gke-cluster-1" required>
+            <label id="proc-multi-wrap" class="hidden">
+              GCP Project IDs (comma-separated)
+              <input id="proc-project-ids" type="text" placeholder="example-platform-pilot,example-payments-prod">
+            </label>
+            <label id="proc-org-wrap" class="hidden">
+              GCP Organization ID
+              <input id="proc-org-id" type="text" placeholder="123456789012">
             </label>
             <label>
-              Namespace (optional)
-              <input id="proc-namespace" type="text" placeholder="all namespaces">
+              Location (optional region/zone)
+              <input id="proc-location" type="text" placeholder="us-central1">
+            </label>
+            <label>
+              GKE Cluster (optional)
+              <input id="proc-cluster" type="text" placeholder="all project clusters">
             </label>
             <label>
               Workflow
@@ -114,7 +156,7 @@
                 <option value="sre_triage">SRE Triage</option>
                 <option value="drift_check">Configuration Drift Check</option>
                 <option value="finops">FinOps Rightsizing</option>
-                <option value="secops">SecOps Reachable CVEs</option>
+                <option value="secops">SecOps / Vulnerabilities</option>
               </select>
             </label>
             <label>
@@ -127,12 +169,22 @@
               </select>
             </label>
           </div>
+          <fieldset class="check-grid">
+            <legend>Services to Evaluate</legend>
+            <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="gke" checked> GKE</label>
+            <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="cloud_sql" checked> Cloud SQL</label>
+            <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="gce" checked> GCE</label>
+            <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="dataproc" checked> Dataproc</label>
+            <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="vertex_ai" checked> Vertex AI</label>
+          </fieldset>
           <label>
-            Desired Manifests JSON (optional, for drift check)
-            <textarea id="proc-manifests" rows="2" placeholder='[{"name":"checkout-api","replicas":6}]'></textarea>
+            Desired Resource Specs JSON (optional, for drift check)
+            <textarea id="proc-manifests" rows="2" placeholder='[{"name":"orders-pg-primary","resource_type":"cloud_sql","config":{"public_ip":"false"}}]'></textarea>
           </label>
           <div class="actions">
+            <button id="proc-preview-scope-btn" type="button" class="btn">Preview Target Projects</button>
             <button type="submit" class="btn btn-primary" data-requires="operator">Launch Process</button>
+            <span id="proc-scope-preview" class="muted"></span>
           </div>
         </form>
       </article>
@@ -144,11 +196,11 @@
             <thead>
               <tr>
                 <th>Run ID</th>
-                <th>Project / Cluster</th>
+                <th>Scope / Projects</th>
+                <th>Services</th>
                 <th>Workflow</th>
                 <th>Mode</th>
                 <th>Status</th>
-                <th>Initiated By</th>
                 <th>Summary</th>
                 <th>Action</th>
               </tr>
@@ -165,6 +217,14 @@
           <h2>Essential Contacts Reports</h2>
           <div class="filters">
             <select id="report-filter-project"><option value="">All projects</option></select>
+            <select id="report-filter-service">
+              <option value="">All services</option>
+              <option value="gke">GKE</option>
+              <option value="cloud_sql">Cloud SQL</option>
+              <option value="gce">GCE</option>
+              <option value="dataproc">Dataproc</option>
+              <option value="vertex_ai">Vertex AI</option>
+            </select>
             <select id="report-filter-disposition">
               <option value="">All dispositions</option>
               <option value="dry_run">Dry Run</option>
@@ -180,9 +240,9 @@
               <tr>
                 <th>Report ID</th>
                 <th>Project</th>
+                <th>Service / Resource</th>
                 <th>Tier</th>
                 <th>Delivery</th>
-                <th>Categories</th>
                 <th>Recipients</th>
                 <th>Summary</th>
                 <th>Actions</th>
@@ -211,6 +271,14 @@
         <div class="section-head">
           <h2>Scan Results</h2>
           <div class="filters">
+            <select id="result-filter-service">
+              <option value="">All services</option>
+              <option value="gke">GKE</option>
+              <option value="cloud_sql">Cloud SQL</option>
+              <option value="gce">GCE</option>
+              <option value="dataproc">Dataproc</option>
+              <option value="vertex_ai">Vertex AI</option>
+            </select>
             <select id="result-filter-category">
               <option value="">All categories</option>
               <option value="sre">SRE</option>
@@ -225,8 +293,8 @@
             <thead>
               <tr>
                 <th>Project</th>
-                <th>Cluster / Namespace</th>
-                <th>Deployment</th>
+                <th>Service</th>
+                <th>Location / Resource</th>
                 <th>Category</th>
                 <th>Severity</th>
                 <th>Summary</th>
@@ -262,6 +330,14 @@
         <div class="section-head">
           <h2>Manual Remediation Queue</h2>
           <div class="filters">
+            <select id="rem-filter-service">
+              <option value="">All services</option>
+              <option value="gke">GKE</option>
+              <option value="cloud_sql">Cloud SQL</option>
+              <option value="gce">GCE</option>
+              <option value="dataproc">Dataproc</option>
+              <option value="vertex_ai">Vertex AI</option>
+            </select>
             <select id="rem-filter-status">
               <option value="">All statuses</option>
               <option value="pending_review">Pending Review</option>
@@ -277,7 +353,7 @@
             <thead>
               <tr>
                 <th>ID</th>
-                <th>Project / Workload</th>
+                <th>Project / Service / Resource</th>
                 <th>Tier</th>
                 <th>Confidence</th>
                 <th>Status</th>

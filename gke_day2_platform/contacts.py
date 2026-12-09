@@ -312,4 +312,25 @@ def _default_sample_contacts() -> tuple[models.EssentialContact, ...]:
           validation_state='VALID',
           resource_name='projects/example-payments-prod/contacts/203',
       ),
+      models.EssentialContact(
+          project_id='example-analytics-prod',
+          email='data-platform-ops@example.com',
+          categories=('TECHNICAL_INCIDENTS', 'TECHNICAL'),
+          validation_state='VALID',
+          resource_name='projects/example-analytics-prod/contacts/301',
+      ),
+      models.EssentialContact(
+          project_id='example-analytics-prod',
+          email='ml-security@example.com',
+          categories=('SECURITY',),
+          validation_state='VALID',
+          resource_name='projects/example-analytics-prod/contacts/302',
+      ),
+      models.EssentialContact(
+          project_id='example-analytics-prod',
+          email='analytics-finops@example.com',
+          categories=('BILLING',),
+          validation_state='VALID',
+          resource_name='projects/example-analytics-prod/contacts/303',
+      ),
   )
