@@ -218,6 +218,8 @@ Official `google.cloud.essentialcontacts.v1.NotificationCategory` values support
 - `analyze_finops_rightsizing()` guards against `memory_request_mib <= 0`.
 - `dispatch_recommendation()` restricts `EXECUTE` to `propose_gitops_pr` and safely downgrades unimplemented L2/L3 action types to `notification_only`.
 - Daily Cloud Scheduler payload is pinned to `execution_mode = "notification_only"`.
+- Terraform sets `GOOGLE_GENAI_USE_VERTEXAI = "true"` and exposes `var.cluster_mode` (defaulting to `"memory"` for first-run Cloud Run bootability).
+- Cloud Build splits initial image push (`pipelines/cloudbuild-build.yaml`) from subsequent Cloud Run rollouts (`pipelines/cloudbuild-deploy.yaml`, with explicit `--service-account`, `--no-allow-unauthenticated`, `--update-env-vars`, and `options.logging: CLOUD_LOGGING_ONLY`), accompanied by `.gcloudignore` and `.dockerignore`.
 
 ### Remaining Production Hardening Backlog
 
@@ -229,7 +231,6 @@ Official `google.cloud.essentialcontacts.v1.NotificationCategory` values support
 | High | `terraform/main.tf` | `google_pubsub_subscription.day2_push` emits Pub/Sub push envelopes (`{"message": {"data": "<base64>"}}`), whereas `/v1/day2/run` expects `Day2RunRequest` JSON. | Add a dedicated `/v1/day2/pubsub` decoder endpoint. |
 | Medium | `gke_tools.py` (Delivery) | `InMemoryAdminNotifier` logs report deliveries locally rather than dispatching emails/messages to the resolved Essential Contacts. | Implement `PubSubAdminNotifier` publishing to `ADMIN_REPORT_TOPIC` (granting `roles/pubsub.publisher` on `gke-day2-admin-reports` to `day2-adk-observer`) plus a downstream email/ChatOps/ITSM worker. |
 | Medium | `gke_tools.py` (Connectors) | Live Cloud Monitoring SLO/P95 queries, CVE scanner feeds, and GitOps PR API creation are stubs/in-memory. | Implement behind `ClusterDataSource` and dedicated PR client/MCP adapters. |
-| Medium | `pipelines/cloudbuild-deploy.yaml` | Does not pass `--service-account` on `gcloud run deploy`. | Pass `--service-account=day2-adk-observer@${PROJECT_ID}.iam.gserviceaccount.com` or let Terraform own Cloud Run deployments. |
 | Low | `policies/` & CI | CI runs `opa check` syntax validation without Rego unit tests. | Add `policies/day2_guardrails_test.rego` and run `opa test policies/` in GitHub Actions. |
 
 ---

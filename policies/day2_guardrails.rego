@@ -1,7 +1,7 @@
 package day2.guardrails
 
-default allow = false
-default disposition = "NOTIFICATION_ONLY"
+default allow := false
+default disposition := "NOTIFICATION_ONLY"
 
 max_blast_radius := 0.20
 min_auto_confidence := 0.85

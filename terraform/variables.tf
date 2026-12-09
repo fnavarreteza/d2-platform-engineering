@@ -36,6 +36,17 @@ variable "execution_mode" {
   }
 }
 
+variable "cluster_mode" {
+  description = "Cluster backend (memory for Cloud Run MVP smoke tests or gke when Kubernetes API credentials are configured)."
+  type        = string
+  default     = "memory"
+
+  validation {
+    condition     = contains(["memory", "gke"], var.cluster_mode)
+    error_message = "cluster_mode must be memory or gke."
+  }
+}
+
 variable "contacts_mode" {
   description = "Essential Contacts backend (memory for fixtures or gcp for live API)."
   type        = string

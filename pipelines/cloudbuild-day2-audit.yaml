@@ -3,6 +3,9 @@ substitutions:
   _CLUSTER_NAME: prod-gke-cluster-1
   _SERVICE_URL: https://gke-day2-adk-runtime-example.a.run.app
 
+options:
+  logging: CLOUD_LOGGING_ONLY
+
 steps:
   # Trigger a Day-2 Drift, FinOps, and CVE audit in notification_only mode
   - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim

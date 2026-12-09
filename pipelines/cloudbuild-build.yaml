@@ -1,0 +1,38 @@
+# Initial build-and-push pipeline used BEFORE full `terraform apply` so Cloud
+# Build does not create an unmanaged Cloud Run service (avoiding Error 409).
+substitutions:
+  _REGION: us-central1
+  _REPO: gke-day2-platform
+  _IMAGE_TAG: v0.2.0
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  # 1. Validate OPA Rego guardrail policies
+  - name: openpolicyagent/opa:latest-static
+    id: opa-policy-check
+    args:
+      - check
+      - policies/day2_guardrails.rego
+
+  # 2. Build container image for the Gemini + ADK Day-2 runtime and web UI
+  - name: gcr.io/cloud-builders/docker
+    id: build-image
+    args:
+      - build
+      - -f
+      - pipelines/Dockerfile
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/adk-runtime:${_IMAGE_TAG}
+      - .
+
+  # 3. Push image to Artifact Registry
+  - name: gcr.io/cloud-builders/docker
+    id: push-image
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/adk-runtime:${_IMAGE_TAG}
+
+images:
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/adk-runtime:${_IMAGE_TAG}

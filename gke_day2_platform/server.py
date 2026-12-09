@@ -75,8 +75,8 @@ _PROMPT = flags.DEFINE_string(
 )
 _PORT = flags.DEFINE_integer(
     'port',
-    default=8080,
-    help='HTTP port for FastAPI server mode.',
+    default=int(os.environ.get('PORT', '8080')),
+    help='HTTP port for FastAPI server mode (defaults to $PORT or 8080).',
     lower_bound=1,
     upper_bound=65535,
 )

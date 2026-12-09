@@ -10,4 +10,4 @@ ENV PYTHONPATH=/app
 
 EXPOSE 8080
 ENTRYPOINT ["python", "-m", "gke_day2_platform.server"]
-CMD ["--mode=server", "--autonomy_level=L0", "--execution_mode=notification_only", "--cluster_mode=gke", "--contacts_mode=gcp", "--port=8080"]
+CMD ["--mode=server", "--autonomy_level=L0", "--execution_mode=notification_only", "--cluster_mode=memory", "--contacts_mode=gcp", "--port=8080"]

@@ -19,6 +19,6 @@ Brownfield-first Day-2 engineering control plane for existing multi-project GKE 
 - `gke_day2_platform/` — Domain models (`models.py`), Essential Contacts resolver (`contacts.py`), bounded autonomy guardrails (`guardrails.py`), state store (`store.py`), cluster adapters and 12 ADK tools (`gke_tools.py`), hierarchical multi-agent graph (`agents.py`), FastAPI/CLI server (`server.py`), and static console (`web/`).
 - `policies/day2_guardrails.rego` — OPA Rego guardrail policy aligned with `PolicyGate`.
 - `terraform/` — Artifact Registry, least-privilege IAM (including `roles/essentialcontacts.viewer`), Pub/Sub topics/subscription, internal-only Cloud Run v2 runtime, and daily Cloud Scheduler audit job pinned to `notification_only`.
-- `pipelines/` — `Dockerfile`, `cloudbuild-deploy.yaml`, and `cloudbuild-day2-audit.yaml`.
+- `pipelines/` — `Dockerfile`, `cloudbuild-build.yaml` (initial build/push before Terraform), `cloudbuild-deploy.yaml` (subsequent Cloud Run redeploys), and `cloudbuild-day2-audit.yaml`.
 - `.github/workflows/day2-ci.yml` — PR validation workflow (`pytest`, `opa check`, `terraform fmt`/`validate`).
 - `tests/` — Offline unit tests (`guardrails_test.py`, `agents_and_tools_test.py`).

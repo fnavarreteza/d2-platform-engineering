@@ -59,6 +59,8 @@ resource "google_cloud_run_v2_service" "day2_runtime" {
   location = var.region
   ingress  = "INGRESS_TRAFFIC_INTERNAL_ONLY"
 
+  depends_on = [google_project_iam_member.observer_roles]
+
   template {
     service_account = google_service_account.day2_observer.email
     scaling {
@@ -71,10 +73,15 @@ resource "google_cloud_run_v2_service" "day2_runtime" {
         "--mode=server",
         "--autonomy_level=${var.autonomy_level}",
         "--execution_mode=${var.execution_mode}",
-        "--cluster_mode=gke",
+        "--cluster_mode=${var.cluster_mode}",
         "--contacts_mode=${var.contacts_mode}",
         "--default_project_id=${var.project_id}",
       ]
+
+      env {
+        name  = "GOOGLE_GENAI_USE_VERTEXAI"
+        value = "true"
+      }
 
       env {
         name  = "GOOGLE_CLOUD_PROJECT"
