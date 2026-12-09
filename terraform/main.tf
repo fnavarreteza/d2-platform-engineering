@@ -1,0 +1,155 @@
+terraform {
+  required_version = ">= 1.6.0"
+
+  required_providers {
+    google = {
+      source  = "hashicorp/google"
+      version = "~> 5.30"
+    }
+  }
+}
+
+provider "google" {
+  project = var.project_id
+  region  = var.region
+}
+
+# 1. Artifact Registry for the Day-2 ADK platform image
+resource "google_artifact_registry_repository" "day2_repo" {
+  location      = var.region
+  repository_id = "gke-day2-platform"
+  description   = "Container images for the Gemini + ADK Day-2 Control Plane"
+  format        = "DOCKER"
+}
+
+# 2. Least-privilege Service Account for L0 Read-Only Diagnosis & Essential Contacts lookup
+# Note: Bind roles/essentialcontacts.viewer at the folder or organization level when
+# auditing multiple projects or inheriting parent Essential Contacts.
+resource "google_service_account" "day2_observer" {
+  account_id   = "day2-adk-observer"
+  display_name = "GKE Day-2 ADK Observer (L0 Read-Only)"
+}
+
+resource "google_project_iam_member" "observer_roles" {
+  for_each = toset([
+    "roles/container.viewer",
+    "roles/monitoring.viewer",
+    "roles/logging.viewer",
+    "roles/artifactregistry.reader",
+    "roles/aiplatform.user",
+    "roles/essentialcontacts.viewer",
+  ])
+  project = var.project_id
+  role    = each.value
+  member  = "serviceAccount:${google_service_account.day2_observer.email}"
+}
+
+# 3. Pub/Sub topics for GKE Day-2 triggers and per-project Essential Contacts reports
+resource "google_pubsub_topic" "day2_events" {
+  name = "gke-day2-events"
+}
+
+resource "google_pubsub_topic" "day2_admin_reports" {
+  name = "gke-day2-admin-reports"
+}
+
+# 4. Cloud Run v2 runtime hosting the FastAPI API, Web Console, and ADK Orchestrator
+resource "google_cloud_run_v2_service" "day2_runtime" {
+  name     = "gke-day2-adk-runtime"
+  location = var.region
+  ingress  = "INGRESS_TRAFFIC_INTERNAL_ONLY"
+
+  template {
+    service_account = google_service_account.day2_observer.email
+    scaling {
+      min_instance_count = 0
+      max_instance_count = 10
+    }
+    containers {
+      image = var.container_image
+      args = [
+        "--mode=server",
+        "--autonomy_level=${var.autonomy_level}",
+        "--execution_mode=${var.execution_mode}",
+        "--cluster_mode=gke",
+        "--contacts_mode=${var.contacts_mode}",
+        "--default_project_id=${var.project_id}",
+      ]
+
+      env {
+        name  = "GOOGLE_CLOUD_PROJECT"
+        value = var.project_id
+      }
+      env {
+        name  = "GOOGLE_CLOUD_LOCATION"
+        value = var.region
+      }
+      env {
+        name  = "TARGET_GKE_CLUSTER"
+        value = var.gke_cluster_name
+      }
+      env {
+        name  = "ADMIN_REPORT_TOPIC"
+        value = google_pubsub_topic.day2_admin_reports.id
+      }
+
+      resources {
+        limits = {
+          cpu    = "2"
+          memory = "1Gi"
+        }
+      }
+    }
+  }
+}
+
+# 5. Invoker SA for Pub/Sub and Cloud Scheduler
+resource "google_service_account" "day2_invoker" {
+  account_id   = "day2-adk-invoker"
+  display_name = "GKE Day-2 Pub/Sub & Scheduler Invoker"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "invoker_binding" {
+  location = google_cloud_run_v2_service.day2_runtime.location
+  name     = google_cloud_run_v2_service.day2_runtime.name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.day2_invoker.email}"
+}
+
+resource "google_pubsub_subscription" "day2_push" {
+  name  = "gke-day2-events-push"
+  topic = google_pubsub_topic.day2_events.name
+
+  push_config {
+    push_endpoint = "${google_cloud_run_v2_service.day2_runtime.uri}/v1/day2/run"
+    oidc_token {
+      service_account_email = google_service_account.day2_invoker.email
+    }
+  }
+}
+
+# 6. Daily scheduled Drift + FinOps + CVE audit pinned to notification_only
+resource "google_cloud_scheduler_job" "daily_day2_audit" {
+  name      = "gke-day2-daily-audit"
+  region    = var.region
+  schedule  = "0 6 * * *"
+  time_zone = "UTC"
+
+  http_target {
+    http_method = "POST"
+    uri         = "${google_cloud_run_v2_service.day2_runtime.uri}/v1/day2/run"
+    body = base64encode(jsonencode({
+      user_id        = "cloud-scheduler"
+      session_id     = "daily-audit"
+      project_id     = var.project_id
+      execution_mode = "notification_only"
+      prompt         = "Run drift, FinOps rightsizing, and reachable CVE audit on cluster ${var.gke_cluster_name} and report to project Essential Contacts."
+    }))
+    headers = {
+      "Content-Type" = "application/json"
+    }
+    oidc_token {
+      service_account_email = google_service_account.day2_invoker.email
+    }
+  }
+}

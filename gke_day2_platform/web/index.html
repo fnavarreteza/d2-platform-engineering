@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GKE Day-2 Platform Console</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>GKE Day-2 Engineering Platform</h1>
+      <p class="subtitle">Gemini + Google ADK · Bounded Autonomy Control Plane</p>
+    </div>
+    <div class="topbar-meta">
+      <span id="active-mode-badge" class="badge badge-notify">mode: --</span>
+      <span id="active-level-badge" class="badge badge-neutral">level: --</span>
+      <span id="current-user-label" class="user-pill">Not signed in</span>
+    </div>
+  </header>
+
+  <nav class="tabs" aria-label="Console Sections">
+    <button class="tab active" data-tab="setup">Overview &amp; Setup</button>
+    <button class="tab" data-tab="processes">Processes</button>
+    <button class="tab" data-tab="reports">Reports &amp; Results</button>
+    <button class="tab" data-tab="remediations">Remediations</button>
+    <button class="tab" data-tab="users">Users &amp; Essential Contacts</button>
+  </nav>
+
+  <main class="container">
+    <div id="status-banner" class="banner hidden" role="status"></div>
+
+    <section id="tab-setup" class="panel active">
+      <div class="kpi-grid">
+        <article class="card kpi"><span class="kpi-label">Operating Mode</span><strong id="kpi-mode">--</strong></article>
+        <article class="card kpi"><span class="kpi-label">Autonomy Tier</span><strong id="kpi-level">--</strong></article>
+        <article class="card kpi"><span class="kpi-label">Tracked Projects</span><strong id="kpi-projects">0</strong></article>
+        <article class="card kpi"><span class="kpi-label">Reports Generated</span><strong id="kpi-reports">0</strong></article>
+        <article class="card kpi"><span class="kpi-label">Pending Remediations</span><strong id="kpi-pending">0</strong></article>
+      </div>
+
+      <article class="card">
+        <h2>Operating Mode &amp; Guardrail Setup</h2>
+        <p class="muted">Changes apply immediately for subsequent runs. Admin role required.</p>
+        <form id="settings-form" class="form-stack">
+          <fieldset class="mode-group">
+            <legend>Execution Mode</legend>
+            <label class="mode-option">
+              <input type="radio" name="execution_mode" value="dry_run">
+              <span><strong>Dry Run</strong><small>Simulate checks and resolve contacts only. No PRs, cluster mutations, or notifications sent.</small></span>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="execution_mode" value="notification_only">
+              <span><strong>Notification Only (Report)</strong><small>Read-only evaluation. Deliver structured reports to each project's GCP Essential Contacts.</small></span>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="execution_mode" value="automatic">
+              <span><strong>Automatic</strong><small>Execute bounded actions when PolicyGate, confidence, and Tier-0 checks pass; otherwise send report.</small></span>
+            </label>
+          </fieldset>
+
+          <div class="form-grid">
+            <label>
+              Autonomy Level
+              <select id="setting-level">
+                <option value="L0">L0 — Observer (read-only)</option>
+                <option value="L1">L1 — PR Copilot (GitOps PRs)</option>
+                <option value="L2">L2 — Assisted Execution</option>
+                <option value="L3">L3 — Bounded Autonomy</option>
+              </select>
+            </label>
+            <label>
+              Min Auto-Execution Confidence (0.0–1.0)
+              <input id="setting-confidence" type="number" step="0.01" min="0" max="1" required>
+            </label>
+            <label>
+              Max Blast Radius Ratio (0.01–1.0)
+              <input id="setting-blast-radius" type="number" step="0.01" min="0.01" max="1" required>
+            </label>
+            <label>
+              Default GCP Project ID
+              <input id="setting-project" type="text" required>
+            </label>
+          </div>
+
+          <div class="actions">
+            <button type="submit" class="btn btn-primary" data-requires="admin">Save Setup</button>
+          </div>
+        </form>
+      </article>
+    </section>
+
+    <section id="tab-processes" class="panel">
+      <article class="card">
+        <h2>Run Day-2 Process</h2>
+        <form id="process-form" class="form-stack">
+          <div class="form-grid">
+            <label>
+              GCP Project
+              <select id="proc-project"></select>
+            </label>
+            <label>
+              GKE Cluster
+              <input id="proc-cluster" type="text" placeholder="prod-gke-cluster-1" required>
+            </label>
+            <label>
+              Namespace (optional)
+              <input id="proc-namespace" type="text" placeholder="all namespaces">
+            </label>
+            <label>
+              Workflow
+              <select id="proc-workflow">
+                <option value="full_audit">Full Audit (SRE + Drift + FinOps + SecOps)</option>
+                <option value="sre_triage">SRE Triage</option>
+                <option value="drift_check">Configuration Drift Check</option>
+                <option value="finops">FinOps Rightsizing</option>
+                <option value="secops">SecOps Reachable CVEs</option>
+              </select>
+            </label>
+            <label>
+              Mode Override
+              <select id="proc-mode">
+                <option value="">Use Platform Default</option>
+                <option value="dry_run">Dry Run</option>
+                <option value="notification_only">Notification Only (Report)</option>
+                <option value="automatic">Automatic</option>
+              </select>
+            </label>
+          </div>
+          <label>
+            Desired Manifests JSON (optional, for drift check)
+            <textarea id="proc-manifests" rows="2" placeholder='[{"name":"checkout-api","replicas":6}]'></textarea>
+          </label>
+          <div class="actions">
+            <button type="submit" class="btn btn-primary" data-requires="operator">Launch Process</button>
+          </div>
+        </form>
+      </article>
+
+      <article class="card">
+        <h2>Process History</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Run ID</th>
+                <th>Project / Cluster</th>
+                <th>Workflow</th>
+                <th>Mode</th>
+                <th>Status</th>
+                <th>Initiated By</th>
+                <th>Summary</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="processes-body"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <section id="tab-reports" class="panel">
+      <article class="card">
+        <div class="section-head">
+          <h2>Essential Contacts Reports</h2>
+          <div class="filters">
+            <select id="report-filter-project"><option value="">All projects</option></select>
+            <select id="report-filter-disposition">
+              <option value="">All dispositions</option>
+              <option value="dry_run">Dry Run</option>
+              <option value="notification_only">Notification Only</option>
+            </select>
+            <input id="report-filter-query" type="search" placeholder="Search summary or recipient">
+            <button id="report-filter-btn" type="button" class="btn">Filter</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Report ID</th>
+                <th>Project</th>
+                <th>Tier</th>
+                <th>Delivery</th>
+                <th>Categories</th>
+                <th>Recipients</th>
+                <th>Summary</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="reports-body"></tbody>
+          </table>
+        </div>
+      </article>
+
+      <article id="report-detail-card" class="card hidden">
+        <div class="section-head">
+          <h3 id="report-detail-title">Report Detail</h3>
+          <div class="actions">
+            <a id="report-download-md" class="btn" href="#">Download Markdown</a>
+            <a id="report-download-json" class="btn" href="#">Download JSON</a>
+            <button id="report-close-detail" type="button" class="btn">Close</button>
+          </div>
+        </div>
+        <p id="report-detail-meta" class="muted"></p>
+        <p id="report-detail-reason"></p>
+        <pre id="report-detail-patch" class="code-block"></pre>
+      </article>
+
+      <article class="card">
+        <div class="section-head">
+          <h2>Scan Results</h2>
+          <div class="filters">
+            <select id="result-filter-category">
+              <option value="">All categories</option>
+              <option value="sre">SRE</option>
+              <option value="drift">Drift</option>
+              <option value="finops">FinOps</option>
+              <option value="cve">CVE</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Project</th>
+                <th>Cluster / Namespace</th>
+                <th>Deployment</th>
+                <th>Category</th>
+                <th>Severity</th>
+                <th>Summary</th>
+              </tr>
+            </thead>
+            <tbody id="results-body"></tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="card">
+        <h2>Audit Log (Day2Audit)</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Timestamp (UTC)</th>
+                <th>Actor / Agent</th>
+                <th>Operation</th>
+                <th>Level</th>
+                <th>Allowed</th>
+                <th>Summary</th>
+              </tr>
+            </thead>
+            <tbody id="audit-body"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <section id="tab-remediations" class="panel">
+      <article class="card">
+        <div class="section-head">
+          <h2>Manual Remediation Queue</h2>
+          <div class="filters">
+            <select id="rem-filter-status">
+              <option value="">All statuses</option>
+              <option value="pending_review">Pending Review</option>
+              <option value="approved">Approved</option>
+              <option value="dry_run_preview">Dry Run Preview</option>
+              <option value="executed">Executed</option>
+              <option value="rejected">Rejected</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Project / Workload</th>
+                <th>Tier</th>
+                <th>Confidence</th>
+                <th>Status</th>
+                <th>Summary</th>
+                <th>Manual Controls</th>
+              </tr>
+            </thead>
+            <tbody id="remediations-body"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <section id="tab-users" class="panel">
+      <article class="card">
+        <div class="section-head">
+          <h2>Per-Project Google Cloud Essential Contacts</h2>
+          <div class="filters">
+            <select id="contacts-project"></select>
+            <select id="contacts-category">
+              <option value="ALL">ALL</option>
+              <option value="TECHNICAL">TECHNICAL</option>
+              <option value="TECHNICAL_INCIDENTS">TECHNICAL_INCIDENTS</option>
+              <option value="BILLING">BILLING</option>
+              <option value="SECURITY">SECURITY</option>
+            </select>
+            <label class="inline-check">
+              <input id="contacts-include-invalid" type="checkbox"> Include invalid
+            </label>
+            <button id="contacts-refresh-btn" type="button" class="btn">Refresh</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Email</th>
+                <th>Categories</th>
+                <th>Validation</th>
+                <th>Source</th>
+                <th>Resource</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="contacts-body"></tbody>
+          </table>
+        </div>
+        <form id="contact-override-form" class="inline-form" data-requires="admin">
+          <input id="override-email" type="email" placeholder="extra-contact@example.com" required>
+          <input id="override-categories" type="text" placeholder="TECHNICAL,BILLING" required>
+          <button type="submit" class="btn btn-primary">Add Project Override</button>
+        </form>
+      </article>
+
+      <article class="card" id="users-admin-card">
+        <h2>Managed Console Users (Admin)</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Email</th>
+                <th>Name</th>
+                <th>Role</th>
+                <th>Assigned Projects</th>
+                <th>Active</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="users-body"></tbody>
+          </table>
+        </div>
+        <form id="user-create-form" class="inline-form" data-requires="admin">
+          <input id="new-user-email" type="email" placeholder="engineer@example.com" required>
+          <input id="new-user-name" type="text" placeholder="Display name" required>
+          <select id="new-user-role">
+            <option value="viewer">viewer</option>
+            <option value="operator">operator</option>
+            <option value="admin">admin</option>
+          </select>
+          <input id="new-user-projects" type="text" placeholder="project-a,project-b (blank = all)">
+          <button type="submit" class="btn btn-primary">Add User</button>
+        </form>
+      </article>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

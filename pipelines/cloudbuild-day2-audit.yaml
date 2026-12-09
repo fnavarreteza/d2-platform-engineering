@@ -1,0 +1,20 @@
+substitutions:
+  _REGION: us-central1
+  _CLUSTER_NAME: prod-gke-cluster-1
+  _SERVICE_URL: https://gke-day2-adk-runtime-example.a.run.app
+
+steps:
+  # Trigger a Day-2 Drift, FinOps, and CVE audit in notification_only mode
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    id: trigger-day2-audit
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        TOKEN="$$(gcloud auth print-identity-token --audiences=${_SERVICE_URL})"
+        curl -fsS -X POST "${_SERVICE_URL}/v1/day2/run" \
+          -H "Authorization: Bearer $${TOKEN}" \
+          -H "Content-Type: application/json" \
+          -d '{"user_id":"cloud-build-audit","session_id":"scheduled-audit","project_id":"${PROJECT_ID}","execution_mode":"notification_only","prompt":"Run IaC drift, FinOps rightsizing, and reachable CVE audit on ${_CLUSTER_NAME} and deliver report to project Essential Contacts."}'

@@ -1,0 +1,52 @@
+substitutions:
+  _REGION: us-central1
+  _REPO: gke-day2-platform
+  _SERVICE: gke-day2-adk-runtime
+  _AUTONOMY_LEVEL: L0
+  _EXECUTION_MODE: notification_only
+  _CLUSTER_MODE: gke
+  _CONTACTS_MODE: gcp
+  _IMAGE_TAG: v0.2.0
+
+steps:
+  # 1. Validate OPA Rego guardrail policies
+  - name: openpolicyagent/opa:latest-static
+    id: opa-policy-check
+    args:
+      - check
+      - policies/day2_guardrails.rego
+
+  # 2. Build container image for the Gemini + ADK Day-2 runtime and web UI
+  - name: gcr.io/cloud-builders/docker
+    id: build-image
+    args:
+      - build
+      - -f
+      - pipelines/Dockerfile
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/adk-runtime:${_IMAGE_TAG}
+      - .
+
+  # 3. Push image to Artifact Registry
+  - name: gcr.io/cloud-builders/docker
+    id: push-image
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/adk-runtime:${_IMAGE_TAG}
+
+  # 4. Deploy to Cloud Run with explicit autonomy level and operating mode
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    id: deploy-cloud-run
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/adk-runtime:${_IMAGE_TAG}
+      - --region=${_REGION}
+      - --ingress=internal
+      - --args=--mode=server,--autonomy_level=${_AUTONOMY_LEVEL},--execution_mode=${_EXECUTION_MODE},--cluster_mode=${_CLUSTER_MODE},--contacts_mode=${_CONTACTS_MODE},--default_project_id=${PROJECT_ID}
+      - --quiet
+
+images:
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/adk-runtime:${_IMAGE_TAG}

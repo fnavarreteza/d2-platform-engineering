@@ -1,0 +1,218 @@
+"""Multi-agent Gemini + Google ADK architecture for GKE Day-2 operations."""
+
+from __future__ import annotations
+
+from google.adk import agents
+from google.adk.tools import exit_loop_tool
+
+from gke_day2_platform import gke_tools
+from gke_day2_platform import guardrails
+
+FLASH_MODEL = 'gemini-2.5-flash'
+PRO_MODEL = 'gemini-2.5-pro'
+
+
+def build_day2_platform_agent(
+    toolset: gke_tools.GkeDay2Toolset,
+    policy_gate: guardrails.PolicyGate,
+    flash_model: str = FLASH_MODEL,
+    pro_model: str = PRO_MODEL,
+) -> agents.LlmAgent:
+  """Builds the hierarchical ADK multi-agent control plane for GKE Day-2."""
+  callback = policy_gate.before_tool_callback
+
+  metrics_reader = agents.LlmAgent(
+      name='sre_metrics_reader',
+      model=flash_model,
+      description='Queries GKE Deployment latency, 5xx rate, and CPU throttling.',
+      instruction=(
+          'Call query_gke_metrics for the target GKE deployment and summarize '
+          'SLO anomalies concisely.'
+      ),
+      tools=[toolset.query_gke_metrics],
+      output_key='sre_metrics_summary',
+      before_tool_callback=callback,
+  )
+
+  logs_reader = agents.LlmAgent(
+      name='sre_logs_reader',
+      model=flash_model,
+      description='Reads recent warning and error Kubernetes events and logs.',
+      instruction=(
+          'Call query_gke_logs for the target GKE deployment and highlight '
+          'timeouts, OOMKilled signals, or readiness failures.'
+      ),
+      tools=[toolset.query_gke_logs],
+      output_key='sre_logs_summary',
+      before_tool_callback=callback,
+  )
+
+  rollouts_reader = agents.LlmAgent(
+      name='sre_rollouts_reader',
+      model=flash_model,
+      description='Inspects recent Kubernetes ReplicaSet rollouts and Git SHAs.',
+      instruction=(
+          'Call get_recent_rollouts for the namespace and correlate recent '
+          'revisions with the incident timeline.'
+      ),
+      tools=[toolset.get_recent_rollouts],
+      output_key='sre_rollouts_summary',
+      before_tool_callback=callback,
+  )
+
+  sre_parallel_collector = agents.ParallelAgent(
+      name='sre_parallel_collector',
+      description='Collects metrics, logs, and rollout history in parallel.',
+      sub_agents=[metrics_reader, logs_reader, rollouts_reader],
+  )
+
+  sre_synthesizer = agents.LlmAgent(
+      name='sre_root_cause_synthesizer',
+      model=pro_model,
+      description='Synthesizes parallel SRE signals into a root-cause report.',
+      instruction=(
+          'Synthesize {sre_metrics_summary?}, {sre_logs_summary?}, and '
+          '{sre_rollouts_summary?} into a structured root-cause hypothesis, '
+          'blast-radius assessment, and safe next action.'
+      ),
+      tools=[toolset.list_gke_deployments],
+      before_tool_callback=callback,
+  )
+
+  sre_triage_pipeline = agents.SequentialAgent(
+      name='sre_triage_pipeline',
+      description='End-to-end parallel SRE triage and root-cause synthesis.',
+      sub_agents=[sre_parallel_collector, sre_synthesizer],
+  )
+
+  drift_generator = agents.LlmAgent(
+      name='drift_patch_generator',
+      model=pro_model,
+      description='Detects GKE manifest drift and drafts GitOps patches.',
+      instruction=(
+          'Use list_gke_deployments and detect_gke_manifest_drift to identify '
+          'configuration drift, then draft a minimal YAML/JSON reconciliation '
+          'patch obeying blast-radius limits.'
+      ),
+      tools=[toolset.list_gke_deployments, toolset.detect_gke_manifest_drift],
+      output_key='draft_drift_patch',
+      before_tool_callback=callback,
+  )
+
+  drift_validator = agents.LlmAgent(
+      name='drift_policy_validator',
+      model=flash_model,
+      description='Validates drift patches across dry_run, notify, or auto.',
+      instruction=(
+          'Evaluate {draft_drift_patch?} via dispatch_recommendation with the '
+          'workload project_id. Under automatic mode, dispatch_recommendation '
+          'proposes the GitOps PR when PolicyGate and confidence permit; under '
+          'notification_only (or policy downgrade) it delivers a report to the '
+          'project Essential Contacts; under dry_run it records a simulated '
+          'preview without mutating or notifying. Call exit_loop once '
+          'dispatched, or return violated_rules if refining within max '
+          'iterations.'
+      ),
+      tools=[
+          toolset.validate_change_against_policy,
+          toolset.dispatch_recommendation,
+          toolset.publish_admin_report,
+          toolset.propose_gitops_pull_request,
+          exit_loop_tool.exit_loop,
+      ],
+      before_tool_callback=callback,
+  )
+
+  drift_iac_loop = agents.LoopAgent(
+      name='drift_iac_loop',
+      description='Generator-validator loop for safe GKE GitOps drift repair.',
+      sub_agents=[drift_generator, drift_validator],
+      max_iterations=3,
+  )
+
+  finops_analyzer = agents.LlmAgent(
+      name='finops_analyzer',
+      model=flash_model,
+      description='Analyzes P95 GKE CPU/memory utilization for rightsizing.',
+      instruction=(
+          'Call analyze_finops_rightsizing for the cluster/namespace and rank '
+          'workloads by potential CPU and memory savings.'
+      ),
+      tools=[toolset.analyze_finops_rightsizing],
+      output_key='finops_recommendations',
+      before_tool_callback=callback,
+  )
+
+  finops_pr_proposer = agents.LlmAgent(
+      name='finops_pr_proposer',
+      model=flash_model,
+      description='Routes FinOps rightsizing per mode and Essential Contacts.',
+      instruction=(
+          'Review {finops_recommendations?}. Pass project_id and category '
+          'BILLING,TECHNICAL to dispatch_recommendation so it simulates '
+          '(dry_run), emails/reports project Essential Contacts '
+          '(notification_only or downgrade), or proposes a GitOps PR '
+          '(automatic at L1+).'
+      ),
+      tools=[
+          toolset.validate_change_against_policy,
+          toolset.dispatch_recommendation,
+          toolset.publish_admin_report,
+          toolset.propose_gitops_pull_request,
+      ],
+      before_tool_callback=callback,
+  )
+
+  finops_pipeline = agents.SequentialAgent(
+      name='finops_pipeline',
+      description='Sequential GKE FinOps rightsizing analysis and PR workflow.',
+      sub_agents=[finops_analyzer, finops_pr_proposer],
+  )
+
+  secops_agent = agents.LlmAgent(
+      name='secops_cve_agent',
+      model=pro_model,
+      description='Prioritizes reachable CVEs and routes fixes or reports.',
+      instruction=(
+          'Call prioritize_reachable_cves and list_gke_deployments to rank '
+          'vulnerabilities by internet exposure and service tier. Pass '
+          'project_id and category SECURITY,TECHNICAL to '
+          'dispatch_recommendation to honor dry_run, notification_only '
+          '(project Essential Contacts), or automatic bounded execution.'
+      ),
+      tools=[
+          toolset.prioritize_reachable_cves,
+          toolset.list_gke_deployments,
+          toolset.validate_change_against_policy,
+          toolset.dispatch_recommendation,
+          toolset.publish_admin_report,
+      ],
+      before_tool_callback=callback,
+  )
+
+  return agents.LlmAgent(
+      name='day2_orchestrator',
+      model=flash_model,
+      description='Primary Day-2 control-plane router for GKE Deployments.',
+      instruction=(
+          'You are the Day-2 Engineering Control Plane Orchestrator for GKE '
+          'Deployments. Classify the user or webhook intent and delegate to '
+          'the appropriate specialist agent: sre_triage_pipeline for incidents/'
+          'latency/5xx, drift_iac_loop for GitOps drift, finops_pipeline for '
+          'rightsizing/cost optimization, or secops_cve_agent for CVEs and '
+          'upgrades. Use list_project_essential_contacts when asked who '
+          'receives reports for a GCP project, and always preserve the active '
+          'execution mode (dry_run, notification_only, or automatic).'
+      ),
+      tools=[
+          toolset.list_project_essential_contacts,
+          toolset.publish_admin_report,
+      ],
+      sub_agents=[
+          sre_triage_pipeline,
+          drift_iac_loop,
+          finops_pipeline,
+          secops_agent,
+      ],
+      before_tool_callback=callback,
+  )
