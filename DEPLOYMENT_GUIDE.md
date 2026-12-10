@@ -1,10 +1,11 @@
-# Deployment Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.3.0`)
+# Deployment Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.5.0`)
 
 **Audience:** Platform Engineering, SRE, DevSecOps, Cloud Architecture  
 **Supported Scopes:** `single_project`, `multi_project`, or entire GCP `organization`  
 **Supported Services:** `gke`, `cloud_sql`, `gce`, `dataproc`, `vertex_ai`  
-**Recommended First Deploy:** `single_project` + `L0` + `dry_run` + `cluster_mode = "memory"` + `inventory_mode = "memory"`, then enable live `inventory_mode = "gcp"` and widen to `multi_project` or `organization`.  
-**Stack:** Gemini (Vertex AI), Google ADK, Cloud Asset Inventory v1, Essential Contacts API v1, Python 3.12, FastAPI + static Web Console, Cloud Run v2, Artifact Registry, Cloud Build, Pub/Sub, Cloud Scheduler, Terraform `>= 1.6.0`, OPA
+**Recommended First Deploy:** `single_project` + `L0` + `dry_run` + `cluster_mode = "memory"` + `inventory_mode = "memory"` + `security_mode = "memory"` + `telemetry_mode = "memory"`, then enable live `inventory_mode = "gcp"`, `security_mode = "baseline"` or `"gcp"`, and `telemetry_mode = "gcp"` (Cloud Monitoring v3) and widen to `multi_project` or `organization`.  
+**Stack:** Gemini (Vertex AI), Google ADK, Cloud Asset Inventory v1, Essential Contacts API v1, Security Command Center v1, Artifact Analysis, Cloud Monitoring v3, Python 3.12, FastAPI + static Web Console, Cloud Run v2, Artifact Registry, Cloud Build, Pub/Sub, Cloud Scheduler, Terraform `>= 1.6.0`, OPA  
+**Companion Docs:** See `MODULES_GUIDE.md` for a full file-by-file module guide, and `SPEC.md` for architecture, scoring formulas, and REST/RBAC contracts.
 
 ---
 
@@ -56,8 +57,18 @@ Run this pre-flight check from the repository root (every file must report `OK`)
 for f in \
   .gcloudignore \
   .dockerignore \
+  MODULES_GUIDE.md \
   requirements.txt \
   gke_day2_platform/cloud_resources.py \
+  gke_day2_platform/finops/__init__.py \
+  gke_day2_platform/finops/common.py \
+  gke_day2_platform/finops/gke.py \
+  gke_day2_platform/finops/cloud_sql.py \
+  gke_day2_platform/finops/gce.py \
+  gke_day2_platform/finops/dataproc.py \
+  gke_day2_platform/finops/vertex_ai.py \
+  gke_day2_platform/security.py \
+  gke_day2_platform/smoke_detector.py \
   gke_day2_platform/server.py \
   gke_day2_platform/web/index.html \
   policies/day2_guardrails.rego \
@@ -69,7 +80,7 @@ for f in \
 done
 ```
 
-Do not move on until all 10 entries print `OK`.
+Do not move on until all 21 entries print `OK`.
 
 ---
 
@@ -84,7 +95,7 @@ git config user.name "<Your Name>"
 git config user.email "<you@example.com>"
 git add .
 git ls-files pipelines/Dockerfile   # Must print: pipelines/Dockerfile
-git commit -m "Initial GKE Day-2 platform v0.2.0"
+git commit -m "Initial GKE Day-2 platform v0.5.0"
 git remote add origin https://github.com/<org-or-user>/<repo-name>.git
 git push -u origin main
 ```
@@ -97,7 +108,7 @@ git checkout -b feat/gke-day2-platform
 tar -xzf /path/to/gke-day2-platform.tar.gz --strip-components=1
 git ls-files --others --cached pipelines/Dockerfile
 git add .
-git commit -m "Add GKE Day-2 platform v0.2.0"
+git commit -m "Add GKE Day-2 platform v0.5.0"
 git push -u origin feat/gke-day2-platform
 ```
 
@@ -114,7 +125,7 @@ export PROJECT_ID="<your-gcp-project-id>"
 export REGION="us-central1"                  # Example: us-central1 or europe-west1
 export CLUSTER_NAME="<your-gke-cluster>"     # Example: prod-gke-cluster-1
 export REPO_NAME="gke-day2-platform"
-export IMAGE_TAG="v0.3.0"
+export IMAGE_TAG="v0.5.0"
 export IMAGE_URI="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/adk-runtime:${IMAGE_TAG}"
 
 gcloud auth login
@@ -151,8 +162,12 @@ gcloud services enable \
   cloudscheduler.googleapis.com \
   aiplatform.googleapis.com \
   monitoring.googleapis.com \
-  logging.googleapis.com
+  logging.googleapis.com \
+  securitycenter.googleapis.com \
+  containeranalysis.googleapis.com
 ```
+
+*(Omit `securitycenter.googleapis.com` and `containeranalysis.googleapis.com` if you only plan to run `security_mode = "memory"` or `security_mode = "baseline"`.)*
 
 Ensure the Google-managed Pub/Sub service agent exists (prevents failures on brand-new projects when creating the OIDC push subscription in Step 7):
 
@@ -224,12 +239,15 @@ python -m gke_day2_platform.server \
   --autonomy_level=L0 \
   --execution_mode=dry_run \
   --cluster_mode=memory \
+  --inventory_mode=memory \
   --contacts_mode=memory \
+  --security_mode=memory \
+  --telemetry_mode=memory \
   --dev_user_email=admin@example.com \
   --port=8080
 ```
 
-Open `http://127.0.0.1:8080/` in your browser. (`--dev_user_email` is strictly for local development — leave it unset in Cloud Run.)
+Open `http://127.0.0.1:8080/` in your browser to inspect all seven tabs—including **FinOps (Foundation)** (backed by `GET /v1/finops/summary`), **Smoke Detector** (backed by `GET /v1/smoke-detector/forecast`), and security summaries (`GET /v1/security/summary`). (`--dev_user_email` is strictly for local development — leave it unset in Cloud Run.)
 
 ---
 
@@ -251,12 +269,15 @@ execution_mode     = "dry_run"
 cluster_mode       = "memory"
 inventory_mode     = "memory"           # switch to "gcp" for live Cloud Asset Inventory
 contacts_mode      = "gcp"
+security_mode      = "memory"           # memory | baseline | gcp (SCC v1 + Artifact Analysis)
+telemetry_mode     = "memory"           # memory | gcp (Cloud Monitoring v3 Smoke Detector)
 container_image    = "${IMAGE_URI}"
 EOF
 ```
 
-- For **`multi_project`**, the deployer also needs IAM admin rights on each extra project listed in `target_project_ids` (Terraform grants the read-only viewer roles for GKE, Cloud SQL, GCE, Dataproc, Vertex AI, Cloud Asset Inventory, Monitoring, Logging, and Essential Contacts automatically).
+- For **`multi_project`**, the deployer also needs IAM admin rights on each extra project listed in `target_project_ids` (Terraform grants the read-only viewer roles for GKE, Cloud SQL, GCE, Dataproc, Vertex AI, Cloud Asset Inventory, Monitoring, Logging, Essential Contacts, Security Command Center findings, and Artifact Analysis occurrences automatically).
 - For **`organization`**, set `scope_type = "organization"` and `organization_id = "<numeric-org-id>"`; the deployer needs `roles/resourcemanager.organizationAdmin` so Terraform can bind those viewer roles plus `roles/resourcemanager.organizationViewer` at the org root (or have an Org Admin pre-grant them to `day2-adk-observer@${PROJECT_ID}.iam.gserviceaccount.com`).
+- For **live telemetry (`telemetry_mode = "gcp"`)**, no additional IAM role is needed—Terraform already binds `roles/monitoring.viewer` to `day2-adk-observer`. For **posture checks without paid SCC tiers**, set `security_mode = "baseline"` alongside `inventory_mode = "gcp"`.
 
 Initialize Terraform and create **only** the Artifact Registry repository and IAM service accounts first:
 
@@ -362,16 +383,16 @@ gcloud resource-manager folders add-iam-policy-binding "<FOLDER_ID>" \
 After Step 7 completes, use `pipelines/cloudbuild-deploy.yaml` whenever you want Cloud Build to validate Rego, rebuild/push a new tag, and roll a new Cloud Run revision without replacing Terraform-managed env vars (`TARGET_GKE_CLUSTER`, `ADMIN_REPORT_TOPIC`):
 
 ```bash
-export IMAGE_TAG="v0.3.1"
+export IMAGE_TAG="v0.5.1"
 
 gcloud builds submit . \
   --project="${PROJECT_ID}" \
   --region="${REGION}" \
   --config=pipelines/cloudbuild-deploy.yaml \
-  --substitutions="^##^_REGION=${REGION}##_REPO=${REPO_NAME}##_IMAGE_TAG=${IMAGE_TAG}##_SCOPE_TYPE=single_project##_TARGET_PROJECT_IDS=${PROJECT_ID}##_ORGANIZATION_ID=##_RESOURCE_TYPES=gke,cloud_sql,gce,dataproc,vertex_ai##_AUTONOMY_LEVEL=L0##_EXECUTION_MODE=dry_run##_CLUSTER_MODE=memory##_INVENTORY_MODE=memory##_CONTACTS_MODE=gcp"
+  --substitutions="^##^_REGION=${REGION}##_REPO=${REPO_NAME}##_IMAGE_TAG=${IMAGE_TAG}##_SCOPE_TYPE=single_project##_TARGET_PROJECT_IDS=${PROJECT_ID}##_ORGANIZATION_ID=##_RESOURCE_TYPES=gke,cloud_sql,gce,dataproc,vertex_ai##_AUTONOMY_LEVEL=L0##_EXECUTION_MODE=dry_run##_CLUSTER_MODE=memory##_INVENTORY_MODE=memory##_CONTACTS_MODE=gcp##_SECURITY_MODE=memory##_TELEMETRY_MODE=memory"
 ```
 
-*(The `^##^` prefix instructs `gcloud` to split substitutions on `##` instead of commas so comma-separated `_TARGET_PROJECT_IDS` and `_RESOURCE_TYPES` values are preserved.)*
+*(The `^##^` prefix instructs `gcloud` to split substitutions on `##` instead of commas so comma-separated `_TARGET_PROJECT_IDS` and `_RESOURCE_TYPES` values are preserved. Once live APIs are verified, switch `_INVENTORY_MODE=gcp`, `_SECURITY_MODE=baseline` or `gcp`, and `_TELEMETRY_MODE=gcp`.)*
 
 Keep `container_image` in `terraform/terraform.tfvars` synchronized with `_IMAGE_TAG` so the next `terraform apply` does not roll back the image.
 
@@ -391,7 +412,7 @@ curl -fsS -H "Authorization: Bearer ${TOKEN}" "${RUNTIME_URL}/healthz"
 
 Expected output:
 ```json
-{"status":"ok","autonomy_level":"L0_OBSERVER","execution_mode":"dry_run","contacts_mode":"gcp"}
+{"status":"ok","autonomy_level":"L0_OBSERVER","execution_mode":"dry_run","scope_type":"single_project","contacts_mode":"gcp","inventory_mode":"memory","security_mode":"memory","telemetry_mode":"memory"}
 ```
 
 > **Expected `HTTP 401` on `/v1/*`:** Direct `curl` calls to `/v1/*` with only a Cloud Run OIDC token return `HTTP 401` by design until fronted by **Identity-Aware Proxy (IAP)** injecting `X-Goog-Authenticated-User-Email` (matching an active user in the console user store). Expose `gke-day2-adk-runtime` internally behind an HTTPS Load Balancer + Serverless NEG + IAP to grant engineers browser access to `/`. See `SPEC.md` §7 for production cryptographic IAP/OIDC JWT verification and persistent `PlatformStateStore`.
@@ -419,16 +440,18 @@ gcloud logging read \
 | `--cluster_mode` | `memory`, `gke` | `memory` | In-memory multi-project fixtures or live Kubernetes Python client. |
 | `--inventory_mode` | `memory`, `gcp` | `memory` | In-memory fixtures or live Cloud Asset Inventory v1 discovery (`cloudasset.googleapis.com`). |
 | `--contacts_mode` | `memory`, `gcp` | `memory` | Fixture contacts or live GCP Essential Contacts v1 (`compute_contacts`). |
+| `--security_mode` | `memory`, `baseline`, `gcp` | `memory` | Posture baselines + CVE fixtures (`memory`), posture baselines only (`baseline`), or baselines + live SCC v1 + Artifact Analysis (`gcp`). |
+| `--telemetry_mode` | `memory`, `gcp` | `memory` | Sample trajectories (`memory`) or live Cloud Monitoring v3 `ListTimeSeries` (`gcp`, uses existing `roles/monitoring.viewer`). |
 | `--default_project_id` | string | `GOOGLE_CLOUD_PROJECT` or `example-platform-pilot` | Default GCP project when omitted per request. |
 | `--dev_user_email` | string | `""` (disabled) | Local dev fallback identity header (keep empty in production). |
 | `--prompt` | string | sample drift/FinOps prompt | Prompt executed in `--mode=cli`. |
 | `--port` | `1`–`65535` | `$PORT` or `8080` | HTTP port in `--mode=server`. |
 
 ### 9.4 Recommended Promotion Sequence
-1. **`L0` + `dry_run`:** Verify container health, IAM, and resolved Essential Contacts (`simulated_dry_run` preview reports; zero outgoing messages).
-2. **`L0` + `notification_only`:** Update `execution_mode = "notification_only"` in `terraform/terraform.tfvars` and run `terraform apply` to begin Phase 1 reporting and collect Weeks 1–4 baselines.
-3. **`L1` + `automatic`:** After wiring a live GitOps PR client, persistent `PlatformStateStore`, and passing SRE triage accuracy review, promote non-prod / Tier-2 workloads.
-4. **`L2`–`L3` + `automatic`:** Promote only after implementing verified L2/L3 executors, circuit breakers, and rollback checks.
+1. **`L0` + `dry_run` (`memory` backends):** Verify container health, IAM, the 7-tab console, and resolved Essential Contacts (`simulated_dry_run` preview reports; zero outgoing messages).
+2. **`L0` + `notification_only` (enable live read-only backends incrementally):** Switch `inventory_mode = "gcp"`, `security_mode = "baseline"` (or `"gcp"` once SCC v1 & Artifact Analysis are active), and `telemetry_mode = "gcp"` (Cloud Monitoring v3 Smoke Detector) in `terraform/terraform.tfvars`, run `terraform apply`, and collect Phase 1 baselines. *(Optionally add a frequent Cloud Scheduler job—e.g., hourly `0 * * * *`—calling `POST /v1/processes` with `"workflow": "smoke_detector"` and `"execution_mode": "notification_only"` once OIDC caller verification is enabled.)*
+3. **`L1` + `automatic`:** After wiring a live GitOps PR client, persistent `PlatformStateStore`, and passing triage/forecast accuracy review, promote non-prod / Tier-2 workloads.
+4. **`L2`–`L3` + `automatic`:** Promote only after implementing verified L2/L3 executors (canary OS patch / Cloud Deploy / autoscaling controllers), circuit breakers, and rollback checks.
 
 ### 9.5 Emergency Kill Switch
 Force read-only `dry_run` immediately (halts both mutations and notifications):
@@ -437,7 +460,7 @@ Force read-only `dry_run` immediately (halts both mutations and notifications):
 gcloud run services update gke-day2-adk-runtime \
   --project="${PROJECT_ID}" \
   --region="${REGION}" \
-  --args="--mode=server,--autonomy_level=L0,--execution_mode=dry_run,--cluster_mode=memory,--contacts_mode=gcp,--default_project_id=${PROJECT_ID}"
+  --args="--mode=server,--autonomy_level=L0,--execution_mode=dry_run,--cluster_mode=memory,--inventory_mode=memory,--contacts_mode=gcp,--security_mode=memory,--telemetry_mode=memory,--default_project_id=${PROJECT_ID}"
 ```
 
 Mirror `autonomy_level = "L0"` and `execution_mode = "dry_run"` in `terraform/terraform.tfvars`.
@@ -454,13 +477,16 @@ Mirror `autonomy_level = "L0"` and `execution_mode = "dry_run"` in `terraform/te
 | `INVALID_ARGUMENT: if 'build.service_account' is specified...` | Custom Cloud Build SA requires explicit logging config. | Ensure `options: { logging: CLOUD_LOGGING_ONLY }` is present (included in all `pipelines/cloudbuild-*.yaml` files). |
 | `Error 409: Resource '...gke-day2-platform' already exists` | Artifact Registry repo was created manually before Terraform. | Run `terraform -chdir=terraform import google_artifact_registry_repository.day2_repo "projects/${PROJECT_ID}/locations/${REGION}/repositories/${REPO_NAME}"`. |
 | `Error 409: Resource '...gke-day2-adk-runtime' already exists` | `cloudbuild-deploy.yaml` created Cloud Run before `terraform apply`. | Run `terraform -chdir=terraform import google_cloud_run_v2_service.day2_runtime "projects/${PROJECT_ID}/locations/${REGION}/services/gke-day2-adk-runtime"`. For fresh projects, use `cloudbuild-build.yaml` first. |
-| `Image '...adk-runtime:v0.2.0' not found` during `terraform apply` | Full `terraform apply` ran before Step 6 pushed the image, or `_IMAGE_TAG` / `_REGION` differs from `terraform.tfvars`. | Run Step 6 and confirm `container_image` in `terraform/terraform.tfvars` matches the output of `gcloud artifacts docker tags list`. |
+| `Image '...adk-runtime:v0.5.0' not found` during `terraform apply` | Full `terraform apply` ran before Step 6 pushed the image, or `_IMAGE_TAG` / `_REGION` differs from `terraform.tfvars`. | Run Step 6 and confirm `container_image` in `terraform/terraform.tfvars` matches the output of `gcloud artifacts docker tags list`. |
 | `Error 400` / token creator error on `google_pubsub_subscription.day2_push` | Pub/Sub service agent missing or lacks `roles/iam.serviceAccountTokenCreator` on `day2-adk-invoker`. | Run the `gcloud beta services identity create` command in Step 2 and the `add-iam-policy-binding` command in Step 5, then re-run `terraform apply`. |
 | `toomanyrequests` pulling `openpolicyagent/opa:latest-static` | Docker Hub anonymous pull rate limit on shared Cloud Build worker IPs. | Mirror the OPA image into Artifact Registry (or configure an Artifact Registry remote repository proxy) and update Step 1's `name:` field. |
 | `ValueError: Missing key inputs argument` from `google-genai` | `GOOGLE_GENAI_USE_VERTEXAI=true` is missing on Cloud Run. | Redeploy via updated `terraform/main.tf` or `pipelines/cloudbuild-deploy.yaml` (both set `GOOGLE_GENAI_USE_VERTEXAI=true`). |
 | `ConfigException: Service host/port is not set` | `cluster_mode = "gke"` runs `load_incluster_config()`, which only exists inside a GKE pod (not Cloud Run). | Keep `cluster_mode = "memory"` on Cloud Run for initial testing, or add ADC-based GKE API auth / deploy in-cluster on GKE with Workload Identity. |
 | `HTTP 401` calling `/v1/*` | Expected when `X-Goog-Authenticated-User-Email` is absent. | Put the service behind IAP for browser access, or pass `--dev_user_email=admin@example.com` **only** when running locally. |
 | `HTTP 403` calling `/healthz` or timeout/404 | Caller lacks `roles/run.invoker`, OIDC `--audiences` does not match `RUNTIME_URL`, or caller is outside the VPC (`INGRESS_TRAFFIC_INTERNAL_ONLY`). | Call from an authorized VPC host and regenerate the token with `--audiences="${RUNTIME_URL}"`. |
+| `PERMISSION_DENIED` or empty CVE results with `security_mode = "gcp"` | `securitycenter.googleapis.com` or `containeranalysis.googleapis.com` is disabled, SCC is not activated on the project/org, or `day2-adk-observer` lacks `roles/securitycenter.findingsViewer` / `roles/containeranalysis.occurrences.viewer`. | Enable both APIs (Step 2), confirm IAM bindings via Terraform, or temporarily set `security_mode = "baseline"` to run deterministic asset posture checks without SCC. |
+| Empty forecasts with `telemetry_mode = "gcp"` | Monitored resources had fewer than 2 aligned `300s` data points inside the default `8h` lookback window, all series are currently `healthy`, or `roles/monitoring.viewer` is missing. | Pass `?include_healthy=true` to `GET /v1/smoke-detector/forecast` (or check the **Include healthy** box in the **Smoke Detector** tab) to confirm series ingestion and inspect Cloud Run logs for `Querying Cloud Monitoring`. |
+| FinOps dollar totals differ from Cloud Billing invoices | Expected in MVP—`GET /v1/finops/summary` computes `pricing_basis = "reference_list_estimate_usd"` using reference on-demand vCPU/GiB rates for relative ranking. | Join your BigQuery Cloud Billing Export (FOCUS) into the FinOps estimator (see `SPEC.md` §7 and `MODULES_GUIDE.md` §6) for negotiated/invoiced actuals. |
 
 ---
 

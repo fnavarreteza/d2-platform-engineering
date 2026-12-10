@@ -39,10 +39,134 @@
   }
 
   function statusBadgeClass(status) {
-    if (['completed', 'executed', 'sent', 'approved', 'VALID'].includes(status)) return 'badge badge-ok';
-    if (['failed', 'rejected', 'cancelled', 'INVALID', 'no_contacts_found'].includes(status)) return 'badge badge-danger';
-    if (['dry_run_preview', 'simulated_dry_run', 'dry_run'].includes(status)) return 'badge badge-dry';
+    if (['completed', 'executed', 'sent', 'approved', 'VALID', 'healthy'].includes(status)) return 'badge badge-ok';
+    if (['failed', 'rejected', 'cancelled', 'INVALID', 'no_contacts_found', 'critical_imminent', 'high'].includes(status)) return 'badge badge-danger';
+    if (['dry_run_preview', 'simulated_dry_run', 'dry_run', 'warning_trending', 'watch', 'medium'].includes(status)) return 'badge badge-dry';
     return 'badge badge-notify';
+  }
+
+  function renderSparkline(values, warn, crit) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const w = 96;
+    const h = 28;
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    svg.setAttribute('class', 'sparkline');
+    svg.setAttribute('aria-hidden', 'true');
+    if (!values || values.length < 2) return svg;
+    const minVal = Math.min(...values, warn * 0.5);
+    const maxVal = Math.max(...values, crit);
+    const span = Math.max(1e-6, maxVal - minVal);
+    const yOf = (v) => (h - 3 - ((v - minVal) / span) * (h - 6)).toFixed(1);
+    const critLine = document.createElementNS(ns, 'line');
+    critLine.setAttribute('x1', '0');
+    critLine.setAttribute('x2', String(w));
+    critLine.setAttribute('y1', yOf(crit));
+    critLine.setAttribute('y2', yOf(crit));
+    critLine.setAttribute('stroke', '#f2b8b5');
+    critLine.setAttribute('stroke-dasharray', '2,2');
+    svg.appendChild(critLine);
+    const pts = values.map((v, idx) => {
+      const x = ((idx / (values.length - 1)) * (w - 4) + 2).toFixed(1);
+      return `${x},${yOf(v)}`;
+    }).join(' ');
+    const poly = document.createElementNS(ns, 'polyline');
+    poly.setAttribute('fill', 'none');
+    poly.setAttribute('stroke', values[values.length - 1] >= warn ? '#c5221f' : '#1a73e8');
+    poly.setAttribute('stroke-width', '1.8');
+    poly.setAttribute('points', pts);
+    svg.appendChild(poly);
+    return svg;
+  }
+
+  async function loadFinops() {
+    const params = new URLSearchParams();
+    const service = $('finops-filter-service').value;
+    if (service) params.set('resource_types', service);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const data = await api(`/v1/finops/summary${qs}`);
+    $('finops-kpi-cost').textContent = `$${Number(data.total_estimated_monthly_cost_usd || 0).toFixed(2)}`;
+    $('finops-kpi-savings').textContent = `$${Number(data.total_estimated_monthly_savings_usd || 0).toFixed(2)}`;
+    $('finops-kpi-compliance').textContent = `${data.allocation_compliance_pct}%`;
+    $('finops-kpi-count').textContent = String(data.assessment_count);
+    $('finops-basis-note').textContent = `Pricing basis: ${data.pricing_basis} (reference estimates for prioritization, not Cloud Billing invoice actuals).`;
+    const chips = $('finops-capability-chips');
+    chips.replaceChildren();
+    Object.entries(data.by_capability || {}).forEach(([cap, count]) => {
+      chips.appendChild(el('span', 'badge badge-neutral', `${cap}: ${count}`));
+    });
+    const body = $('finops-body');
+    body.replaceChildren();
+    if (!data.assessments.length) {
+      body.appendChild(emptyRow(6, 'No FinOps Foundation assessments for the active scope/filter.'));
+      return;
+    }
+    data.assessments.forEach((item) => {
+      const tr = document.createElement('tr');
+      const domTd = document.createElement('td');
+      domTd.append(el('div', '', item.framework_capability), el('div', 'muted', item.framework_domain));
+      const sevTd = document.createElement('td');
+      sevTd.appendChild(el('span', statusBadgeClass(item.severity), item.severity));
+      const recTd = document.createElement('td');
+      recTd.append(el('div', '', item.summary), el('div', 'muted', item.recommendation));
+      tr.append(
+        el('td', '', item.rule_id),
+        domTd,
+        el('td', '', `${item.project_id} / ${item.resource_type} / ${item.resource_name}`),
+        sevTd,
+        el('td', '', `$${Number(item.estimated_monthly_savings_usd || 0).toFixed(2)}`),
+        recTd
+      );
+      body.appendChild(tr);
+    });
+  }
+
+  async function loadSmokeDetector() {
+    const params = new URLSearchParams({
+      horizon_hours: $('smoke-horizon').value || '24',
+      include_healthy: String($('smoke-include-healthy').checked),
+    });
+    const service = $('smoke-filter-service').value;
+    if (service) params.set('resource_types', service);
+    const data = await api(`/v1/smoke-detector/forecast?${params.toString()}`);
+    $('smoke-kpi-imminent').textContent = String(data.imminent_count);
+    $('smoke-kpi-warning').textContent = String(data.warning_count);
+    $('smoke-kpi-watch').textContent = String(data.watch_count);
+    $('smoke-kpi-series').textContent = String(data.monitored_series_count);
+    const body = $('smoke-body');
+    body.replaceChildren();
+    if (!data.forecasts.length) {
+      body.appendChild(emptyRow(7, 'No emerging anomalies forecasted within the selected horizon.'));
+      return;
+    }
+    data.forecasts.forEach((fc) => {
+      const tr = document.createElement('tr');
+      const statusTd = document.createElement('td');
+      statusTd.append(
+        el('span', statusBadgeClass(fc.status), fc.status),
+        el('div', 'muted', `risk ${fc.risk_score}/100 · conf ${fc.confidence}`)
+      );
+      const trendTd = document.createElement('td');
+      trendTd.append(
+        renderSparkline(fc.recent_values, fc.warning_threshold, fc.critical_threshold),
+        el('div', 'muted', `${fc.slope_per_hour >= 0 ? '+' : ''}${fc.slope_per_hour}/h · z=${fc.z_score}`)
+      );
+      const eta = fc.time_to_breach_hours === 0
+        ? 'breaching now'
+        : (fc.time_to_breach_hours !== null && fc.time_to_breach_hours !== undefined ? `${fc.time_to_breach_hours}h` : 'stable');
+      const issueTd = document.createElement('td');
+      issueTd.append(el('div', '', fc.likely_issue), el('div', 'muted', fc.recommendation));
+      tr.append(
+        statusTd,
+        el('td', '', `${fc.project_id} / ${fc.resource_type} / ${fc.resource_name}`),
+        el('td', '', fc.metric_name),
+        el('td', '', `${fc.current_value}${fc.unit} / ${fc.critical_threshold}${fc.unit}`),
+        trendTd,
+        el('td', '', eta),
+        issueTd
+      );
+      body.appendChild(tr);
+    });
   }
 
   function hasRole(required) {
@@ -206,6 +330,7 @@
     $('report-detail-title').textContent = `Report ${report.report_id} (${report.project_id} · ${report.resource_type})`;
     $('report-detail-meta').textContent = `Resource: ${report.resource_name || 'n/a'} · Disposition: ${report.disposition} · Delivery: ${report.delivery_status} · Categories: ${report.contact_categories.join(', ')} · Recipients: ${report.recipients.join(', ') || 'none'}`;
     $('report-detail-reason').textContent = `${report.summary} — ${report.reason}`;
+    $('report-detail-recommendation').textContent = report.recommendation ? `Recommendation: ${report.recommendation}` : '';
     $('report-detail-patch').textContent = report.recommended_patch_yaml || '# No patch payload attached.';
     $('report-download-md').href = `/v1/reports/${encodeURIComponent(report.report_id)}/export?format=md`;
     $('report-download-json').href = `/v1/reports/${encodeURIComponent(report.report_id)}/export?format=json`;
@@ -403,13 +528,18 @@
         wrap.append(dryBtn, execBtn, rejectBtn);
       }
       controlsTd.appendChild(wrap);
+      const summaryTd = document.createElement('td');
+      summaryTd.appendChild(el('div', '', rem.summary));
+      if (rem.recommendation) {
+        summaryTd.appendChild(el('div', 'muted', `Recommendation: ${rem.recommendation}`));
+      }
       tr.append(
         el('td', '', rem.remediation_id),
         el('td', '', `${rem.project_id} / ${rem.resource_type} / ${rem.resource_name}`),
         el('td', '', rem.service_tier),
         el('td', '', String(rem.confidence)),
         statusTd,
-        el('td', '', rem.summary),
+        summaryTd,
         controlsTd
       );
       body.appendChild(tr);
@@ -539,7 +669,7 @@
     state.projects = projects.projects;
     $('kpi-projects').textContent = String(state.projects.length);
     populateProjectSelects();
-    await Promise.all([loadProcesses(), loadReports(), loadResults(), loadAudit(), loadRemediations(), loadContacts(), loadUsers()]);
+    await Promise.all([loadProcesses(), loadFinops(), loadSmokeDetector(), loadReports(), loadResults(), loadAudit(), loadRemediations(), loadContacts(), loadUsers()]);
   }
 
   function wireEvents() {
@@ -568,6 +698,36 @@
       }
     });
     $('report-filter-btn').addEventListener('click', () => loadReports().catch((e) => showBanner(e.message, true)));
+    $('finops-filter-service').addEventListener('change', () => loadFinops().catch((e) => showBanner(e.message, true)));
+    $('finops-refresh-btn').addEventListener('click', () => loadFinops().catch((e) => showBanner(e.message, true)));
+    $('finops-dispatch-btn').addEventListener('click', async () => {
+      try {
+        const svc = $('finops-filter-service').value;
+        const payload = { workflow: 'finops' };
+        if (svc) payload.resource_types = [svc];
+        const run = await api('/v1/processes', { method: 'POST', body: JSON.stringify(payload) });
+        showBanner(`FinOps run ${run.run_id}: ${run.summary}`);
+        await refreshAll();
+      } catch (err) {
+        showBanner(err.message, true);
+      }
+    });
+    $('smoke-filter-service').addEventListener('change', () => loadSmokeDetector().catch((e) => showBanner(e.message, true)));
+    $('smoke-horizon').addEventListener('change', () => loadSmokeDetector().catch((e) => showBanner(e.message, true)));
+    $('smoke-include-healthy').addEventListener('change', () => loadSmokeDetector().catch((e) => showBanner(e.message, true)));
+    $('smoke-refresh-btn').addEventListener('click', () => loadSmokeDetector().catch((e) => showBanner(e.message, true)));
+    $('smoke-dispatch-btn').addEventListener('click', async () => {
+      try {
+        const svc = $('smoke-filter-service').value;
+        const payload = { workflow: 'smoke_detector', horizon_hours: Number($('smoke-horizon').value || 24) };
+        if (svc) payload.resource_types = [svc];
+        const run = await api('/v1/processes', { method: 'POST', body: JSON.stringify(payload) });
+        showBanner(`Smoke Detector run ${run.run_id}: ${run.summary}`);
+        await refreshAll();
+      } catch (err) {
+        showBanner(err.message, true);
+      }
+    });
     $('report-filter-service').addEventListener('change', () => loadReports().catch((e) => showBanner(e.message, true)));
     $('result-filter-category').addEventListener('change', () => loadResults().catch((e) => showBanner(e.message, true)));
     $('result-filter-service').addEventListener('change', () => loadResults().catch((e) => showBanner(e.message, true)));
@@ -599,7 +759,7 @@
         });
         renderSettings(updated);
         showBanner(`Saved setup: scope=${updated.scope_type}, level=${updated.autonomy_level}, mode=${updated.execution_mode}.`);
-        await loadAudit();
+        await Promise.all([loadAudit(), loadFinops(), loadSmokeDetector()]);
       } catch (err) {
         showBanner(err.message, true);
       }

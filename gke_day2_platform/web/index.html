@@ -10,7 +10,7 @@
   <header class="topbar">
     <div>
       <h1>GCP Day-2 Engineering Platform</h1>
-      <p class="subtitle">Gemini + Google ADK · GKE, Cloud SQL, GCE, Dataproc &amp; Vertex AI</p>
+      <p class="subtitle">Gemini + Google ADK · GKE, Cloud SQL, GCE, Dataproc &amp; Vertex AI · FinOps Foundation · Smoke Detector</p>
     </div>
     <div class="topbar-meta">
       <span id="active-scope-badge" class="badge badge-neutral">scope: --</span>
@@ -23,6 +23,8 @@
   <nav class="tabs" aria-label="Console Sections">
     <button class="tab active" data-tab="setup">Overview &amp; Setup</button>
     <button class="tab" data-tab="processes">Processes</button>
+    <button class="tab" data-tab="finops">FinOps (Foundation)</button>
+    <button class="tab" data-tab="smoke">Smoke Detector</button>
     <button class="tab" data-tab="reports">Reports &amp; Results</button>
     <button class="tab" data-tab="remediations">Remediations</button>
     <button class="tab" data-tab="users">Users &amp; Essential Contacts</button>
@@ -152,10 +154,11 @@
             <label>
               Workflow
               <select id="proc-workflow">
-                <option value="full_audit">Full Audit (SRE + Drift + FinOps + SecOps)</option>
+                <option value="full_audit">Full Audit (SRE + Drift + FinOps + SecOps + Smoke)</option>
                 <option value="sre_triage">SRE Triage</option>
+                <option value="smoke_detector">Smoke Detector (Forecast)</option>
                 <option value="drift_check">Configuration Drift Check</option>
-                <option value="finops">FinOps Rightsizing</option>
+                <option value="finops">FinOps (Foundation Assessment)</option>
                 <option value="secops">SecOps / Vulnerabilities</option>
               </select>
             </label>
@@ -206,6 +209,101 @@
               </tr>
             </thead>
             <tbody id="processes-body"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <section id="tab-finops" class="panel">
+      <div class="kpi-grid">
+        <article class="card kpi"><span class="kpi-label">Est. Monthly Cost (Ref.)</span><strong id="finops-kpi-cost">$0</strong></article>
+        <article class="card kpi"><span class="kpi-label">Est. Monthly Savings (Ref.)</span><strong id="finops-kpi-savings">$0</strong></article>
+        <article class="card kpi"><span class="kpi-label">Allocation Label Compliance</span><strong id="finops-kpi-compliance">0%</strong></article>
+        <article class="card kpi"><span class="kpi-label">FinOps Assessments</span><strong id="finops-kpi-count">0</strong></article>
+      </div>
+      <article class="card">
+        <div class="section-head">
+          <h2>Per-Service FinOps Foundation Assessments</h2>
+          <div class="filters">
+            <select id="finops-filter-service">
+              <option value="">All services</option>
+              <option value="gke">GKE</option>
+              <option value="cloud_sql">Cloud SQL</option>
+              <option value="gce">GCE</option>
+              <option value="dataproc">Dataproc</option>
+              <option value="vertex_ai">Vertex AI</option>
+            </select>
+            <button id="finops-refresh-btn" type="button" class="btn">Refresh</button>
+            <button id="finops-dispatch-btn" type="button" class="btn btn-primary" data-requires="operator">Run &amp; Dispatch</button>
+          </div>
+        </div>
+        <p id="finops-basis-note" class="muted">Reference list-price USD estimates for prioritization (not Cloud Billing invoice actuals).</p>
+        <div id="finops-capability-chips" class="pill-row"></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Rule</th>
+                <th>Domain / Capability</th>
+                <th>Project / Service / Resource</th>
+                <th>Severity</th>
+                <th>Est. Savings / mo</th>
+                <th>Recommendation</th>
+              </tr>
+            </thead>
+            <tbody id="finops-body"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <section id="tab-smoke" class="panel">
+      <div class="kpi-grid">
+        <article class="card kpi"><span class="kpi-label">Critical Imminent</span><strong id="smoke-kpi-imminent">0</strong></article>
+        <article class="card kpi"><span class="kpi-label">Warning Trending</span><strong id="smoke-kpi-warning">0</strong></article>
+        <article class="card kpi"><span class="kpi-label">Watch</span><strong id="smoke-kpi-watch">0</strong></article>
+        <article class="card kpi"><span class="kpi-label">Monitored Series</span><strong id="smoke-kpi-series">0</strong></article>
+      </div>
+      <article class="card">
+        <div class="section-head">
+          <h2>Predictive Smoke Detector Forecasts</h2>
+          <div class="filters">
+            <select id="smoke-filter-service">
+              <option value="">All services</option>
+              <option value="gke">GKE</option>
+              <option value="cloud_sql">Cloud SQL</option>
+              <option value="gce">GCE</option>
+              <option value="dataproc">Dataproc</option>
+              <option value="vertex_ai">Vertex AI</option>
+            </select>
+            <select id="smoke-horizon">
+              <option value="6">Horizon: 6h</option>
+              <option value="12">Horizon: 12h</option>
+              <option value="24" selected>Horizon: 24h</option>
+              <option value="48">Horizon: 48h</option>
+            </select>
+            <label class="inline-check">
+              <input id="smoke-include-healthy" type="checkbox"> Include healthy
+            </label>
+            <button id="smoke-refresh-btn" type="button" class="btn">Refresh</button>
+            <button id="smoke-dispatch-btn" type="button" class="btn btn-primary" data-requires="operator">Run &amp; Dispatch Alerts</button>
+          </div>
+        </div>
+        <p class="muted">Combines OLS linear trend time-to-breach, prior-window EWMA z-score spike detection, and slope acceleration.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Status / Risk</th>
+                <th>Project / Service / Resource</th>
+                <th>Metric</th>
+                <th>Current / Crit</th>
+                <th>Trend (Sparkline)</th>
+                <th>ETA to Breach</th>
+                <th>Predicted Issue &amp; Recommendation</th>
+              </tr>
+            </thead>
+            <tbody id="smoke-body"></tbody>
           </table>
         </div>
       </article>
@@ -264,6 +362,7 @@
         </div>
         <p id="report-detail-meta" class="muted"></p>
         <p id="report-detail-reason"></p>
+        <p id="report-detail-recommendation"></p>
         <pre id="report-detail-patch" class="code-block"></pre>
       </article>
 
@@ -282,9 +381,11 @@
             <select id="result-filter-category">
               <option value="">All categories</option>
               <option value="sre">SRE</option>
+              <option value="smoke_detector">Smoke Detector</option>
               <option value="drift">Drift</option>
               <option value="finops">FinOps</option>
               <option value="cve">CVE</option>
+              <option value="posture">Security Posture</option>
             </select>
           </div>
         </div>
@@ -357,7 +458,7 @@
                 <th>Tier</th>
                 <th>Confidence</th>
                 <th>Status</th>
-                <th>Summary</th>
+                <th>Summary &amp; Recommendation</th>
                 <th>Manual Controls</th>
               </tr>
             </thead>

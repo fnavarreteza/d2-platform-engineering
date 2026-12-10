@@ -140,12 +140,15 @@ def build_day2_platform_agent(
   finops_analyzer = agents.LlmAgent(
       name='finops_analyzer',
       model=flash_model,
-      description='Analyzes P95 GKE CPU/memory utilization for rightsizing.',
+      description='Runs per-service FinOps Foundation usage and rate reviews.',
       instruction=(
           'Call evaluate_scope_finops (or analyze_finops_rightsizing for a '
           'single GKE cluster) across single_project, multi_project, or '
           'organization scope covering GKE, Cloud SQL, GCE, Dataproc, and '
-          'Vertex AI, ranking workloads by potential CPU and memory savings.'
+          'Vertex AI. Report estimated savings (noting reference list-price '
+          'basis), Allocation label compliance, Workload Optimization, Rate '
+          'Optimization, Architecting & Workload Placement, and Sustainability '
+          'assessments from each service evaluator.'
       ),
       tools=[
           toolset.evaluate_scope_finops,
@@ -188,17 +191,46 @@ def build_day2_platform_agent(
       instruction=(
           'Call evaluate_scope_security (or prioritize_reachable_cves for a '
           'single GKE cluster) and list_cloud_resources across GKE, Cloud SQL, '
-          'GCE, Dataproc, and Vertex AI to rank vulnerabilities and posture '
-          'issues by exposure and tier. Pass project_id, resource_type, '
-          'resource_name, and category SECURITY,TECHNICAL to '
-          'dispatch_recommendation to honor dry_run, notification_only '
-          '(per-project Essential Contacts), or automatic bounded execution.'
+          'GCE, Dataproc, and Vertex AI to analyze CVEs (CVSS, known '
+          'exploitation, package/fixed versions) and security posture '
+          'baselines. Pass project_id, resource_type, resource_name, '
+          'recommendation, recommended_patch_yaml, and category '
+          'SECURITY,TECHNICAL to dispatch_recommendation using each finding\'s '
+          'remediation_action so dry_run simulates, notification_only reports '
+          'to per-project Essential Contacts, and automatic executes bounded '
+          'fixable GitOps PRs (L1+) or canary patch plans (L3), always routing '
+          'unfixable CVEs to compensating-control reports.'
       ),
       tools=[
           toolset.evaluate_scope_security,
           toolset.prioritize_reachable_cves,
           toolset.list_cloud_resources,
           toolset.list_gke_deployments,
+          toolset.validate_change_against_policy,
+          toolset.dispatch_recommendation,
+          toolset.propose_canary_patch_plan,
+          toolset.publish_admin_report,
+      ],
+      before_tool_callback=callback,
+  )
+
+  smoke_detector_agent = agents.LlmAgent(
+      name='smoke_detector_agent',
+      model=pro_model,
+      description='Forecasts emerging service and infrastructure failures.',
+      instruction=(
+          'Call run_smoke_detector across single_project, multi_project, or '
+          'organization scope for GKE, Cloud SQL, GCE, Dataproc, and Vertex AI '
+          'to detect rising utilization trends (time-to-breach), EWMA z-score '
+          'spikes, and accelerating saturation before outages occur. For '
+          'critical_imminent and warning_trending forecasts, pass project_id, '
+          'resource_type, resource_name, recommendation, recommended_patch_yaml, '
+          'and category TECHNICAL_INCIDENTS,TECHNICAL to dispatch_recommendation.'
+      ),
+      tools=[
+          toolset.run_smoke_detector,
+          toolset.query_gke_metrics,
+          toolset.query_resource_metrics,
           toolset.validate_change_against_policy,
           toolset.dispatch_recommendation,
           toolset.publish_admin_report,
@@ -218,10 +250,11 @@ def build_day2_platform_agent(
           'workloads (GKE, Cloud SQL, GCE, Dataproc, and Vertex AI). Use '
           'resolve_scope_projects to expand single_project, multi_project, or '
           'organization targets, delegate to sre_triage_pipeline, '
-          'drift_iac_loop, finops_pipeline, or secops_cve_agent, use '
-          'list_project_essential_contacts when asked who receives a project '
-          'report, and deliver reports per project under the active execution '
-          'mode (dry_run, notification_only, or automatic).'
+          'smoke_detector_agent, drift_iac_loop, finops_pipeline, or '
+          'secops_cve_agent, use list_project_essential_contacts when asked '
+          'who receives a project report, and deliver reports per project '
+          'under the active execution mode (dry_run, notification_only, or '
+          'automatic).'
       ),
       tools=[
           toolset.resolve_scope_projects,
@@ -231,6 +264,7 @@ def build_day2_platform_agent(
       ],
       sub_agents=[
           sre_triage_pipeline,
+          smoke_detector_agent,
           drift_iac_loop,
           finops_pipeline,
           secops_agent,

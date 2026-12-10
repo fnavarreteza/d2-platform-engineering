@@ -52,19 +52,29 @@ class RawCveInput(TypedDict):
   fix_available: bool
 
 
-class RawSecurityFinding(TypedDict):
-  """Normalized vulnerability/posture record across all GCP resource types."""
+class RawSecurityFinding(TypedDict, total=False):
+  """Normalized CVE or posture record across all GCP resource types."""
 
   project_id: str
   resource_type: str
   location: str
   resource_name: str
   finding_id: str
+  finding_kind: str
+  severity: str
   tier: str
   cvss_score: float
   internet_exposed: bool
   fix_available: bool
+  exploit_known: bool
+  package_name: str
+  installed_version: str
+  fixed_version: str
   summary: str
+  recommendation: str
+  remediation_action: str
+  remediation_patch_yaml: str
+  source: str
 
 
 class DeploymentListReport(TypedDict):
@@ -123,12 +133,38 @@ class FinOpsReport(TypedDict):
 
 
 class ScopeFinOpsReport(TypedDict):
-  """JSON-serializable FinOps rightsizing report across projects and services."""
+  """JSON-serializable FinOps evaluation report across projects and services."""
 
   project_ids: tuple[str, ...]
   resource_types: tuple[str, ...]
+  pricing_basis: str
   recommendation_count: int
   recommendations: Sequence[Mapping[str, object]]
+  assessment_count: int
+  assessments: Sequence[Mapping[str, object]]
+  total_estimated_monthly_cost_usd: float
+  total_estimated_monthly_savings_usd: float
+  allocation_compliance_pct: float
+  by_service: Mapping[str, Mapping[str, float | int]]
+  by_domain: Mapping[str, int]
+  by_capability: Mapping[str, int]
+
+
+class ScopeForecastReport(TypedDict):
+  """JSON-serializable Smoke Detector forecast report across scoped assets."""
+
+  project_ids: tuple[str, ...]
+  resource_types: tuple[str, ...]
+  telemetry_mode: str
+  horizon_hours: float
+  monitored_series_count: int
+  forecast_count: int
+  imminent_count: int
+  warning_count: int
+  watch_count: int
+  by_status: Mapping[str, int]
+  by_service: Mapping[str, int]
+  forecasts: Sequence[Mapping[str, object]]
 
 
 class CveReport(TypedDict):
@@ -141,11 +177,16 @@ class CveReport(TypedDict):
 
 
 class ScopeSecurityReport(TypedDict):
-  """JSON-serializable prioritized security report across projects/services."""
+  """JSON-serializable CVE and posture report across projects and services."""
 
   project_ids: tuple[str, ...]
   resource_types: tuple[str, ...]
+  security_mode: str
   finding_count: int
+  fixable_count: int
+  exploited_count: int
+  by_severity: Mapping[str, int]
+  by_kind: Mapping[str, int]
   findings: Sequence[Mapping[str, object]]
 
 
@@ -180,6 +221,22 @@ class PrProposalDict(TypedDict, total=False):
   violated_rules: list[str]
 
 
+class PatchPlanDict(TypedDict, total=False):
+  """JSON-serializable bounded L3 canary patch plan recorded or rejected."""
+
+  status: str
+  project_id: str
+  resource_type: str
+  resource_name: str
+  finding_id: str
+  target_ratio: float
+  summary: str
+  requires_human_approval: bool
+  patch_bytes: int
+  reason: str
+  violated_rules: list[str]
+
+
 class AdminReportDict(TypedDict):
   """Structured report targeted to a GCP project's Essential Contacts."""
 
@@ -195,6 +252,7 @@ class AdminReportDict(TypedDict):
   delivery_status: str
   reason: str
   summary: str
+  recommendation: str
   recommended_patch_yaml: str
   contact_categories: tuple[str, ...]
   recipients: tuple[str, ...]
@@ -214,7 +272,7 @@ class RecommendationDispatchDict(TypedDict, total=False):
   notified: bool
   reason: str
   requires_human_approval: bool
-  execution_result: PrProposalDict
+  execution_result: PrProposalDict | PatchPlanDict
   admin_report: AdminReportDict
 
 
@@ -342,20 +400,109 @@ class ResourceFinOpsRecommendation:
 
 
 @dataclasses.dataclass(frozen=True)
+class FinOpsAssessment:
+  """FinOps Foundation-aligned recommendation emitted by a service evaluator."""
+
+  rule_id: str
+  framework_domain: str
+  framework_capability: str
+  project_id: str
+  resource_type: ResourceType
+  location: str
+  resource_name: str
+  tier: ServiceTier
+  severity: str
+  current_monthly_est_usd: float
+  estimated_monthly_savings_usd: float
+  current_cpu_millicores: int
+  recommended_cpu_millicores: int
+  current_memory_mib: int
+  recommended_memory_mib: int
+  estimated_cpu_savings_pct: float
+  estimated_memory_savings_pct: float
+  summary: str
+  recommendation: str
+  remediation_action: str
+  remediation_patch_yaml: str
+  confidence: float = 0.85
+
+
+@dataclasses.dataclass(frozen=True)
+class MetricSeries:
+  """Chronologically ordered metric samples used by the Smoke Detector."""
+
+  project_id: str
+  resource_type: ResourceType
+  location: str
+  resource_name: str
+  tier: ServiceTier
+  metric_name: str
+  unit: str
+  offset_hours: tuple[float, ...]
+  values: tuple[float, ...]
+  source: str = 'memory'
+
+
+@dataclasses.dataclass(frozen=True)
+class SmokeDetectorForecast:
+  """Early-warning forecast predicting a potential service or infra issue."""
+
+  forecast_id: str
+  project_id: str
+  resource_type: ResourceType
+  location: str
+  resource_name: str
+  tier: ServiceTier
+  metric_name: str
+  unit: str
+  current_value: float
+  baseline_ewma: float
+  warning_threshold: float
+  critical_threshold: float
+  slope_per_hour: float
+  r_squared: float
+  z_score: float
+  accelerating: bool
+  predicted_value_at_horizon: float
+  time_to_breach_hours: float | None
+  status: str
+  severity: str
+  risk_score: float
+  confidence: float
+  likely_issue: str
+  summary: str
+  recommendation: str
+  remediation_action: str
+  remediation_patch_yaml: str
+  recent_values: tuple[float, ...]
+  source: str = 'memory'
+
+
+@dataclasses.dataclass(frozen=True)
 class PrioritizedSecurityFinding:
-  """Security/CVE finding scored by CVSS, reachability, fix, and tier."""
+  """CVE or posture finding with priority score, guidance, and patch plan."""
 
   project_id: str
   resource_type: ResourceType
   location: str
   resource_name: str
   finding_id: str
+  finding_kind: str
+  severity: str
   tier: ServiceTier
   cvss_score: float
   internet_exposed: bool
   fix_available: bool
+  exploit_known: bool
+  package_name: str
+  installed_version: str
+  fixed_version: str
   priority_score: float
   summary: str
+  recommendation: str
+  remediation_action: str
+  remediation_patch_yaml: str
+  source: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -386,6 +533,8 @@ class PlatformSettings:
   default_project_id: str
   contacts_mode: str
   inventory_mode: str
+  security_mode: str
+  telemetry_mode: str = 'memory'
 
 
 @dataclasses.dataclass(frozen=True)
@@ -457,6 +606,8 @@ class RemediationRecord:
   branch: str
   recommended_patch_yaml: str
   status: RemediationStatus
+  recommendation: str = ''
+  fix_available: bool = True
   human_approved: bool = False
   approved_by: str = ''
   approved_at_utc: str = ''

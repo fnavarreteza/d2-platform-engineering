@@ -26,6 +26,8 @@ from gke_day2_platform import contacts
 from gke_day2_platform import gke_tools
 from gke_day2_platform import guardrails
 from gke_day2_platform import models
+from gke_day2_platform import security
+from gke_day2_platform import smoke_detector
 from gke_day2_platform import store
 
 _WEB_DIR = pathlib.Path(__file__).resolve().parent / 'web'
@@ -87,6 +89,25 @@ _CONTACTS_MODE = flags.DEFINE_enum(
     enum_values=['memory', 'gcp'],
     help='Essential Contacts backend: in-memory fixture or live GCP v1 API.',
 )
+_SECURITY_MODE = flags.DEFINE_enum(
+    'security_mode',
+    default='memory',
+    enum_values=['memory', 'baseline', 'gcp'],
+    help=(
+        'Security scanner mode: memory (posture baselines + fixture CVEs), '
+        'baseline (deterministic asset posture rules only), or gcp (baselines '
+        '+ Security Command Center v1 + Artifact Analysis).'
+    ),
+)
+_TELEMETRY_MODE = flags.DEFINE_enum(
+    'telemetry_mode',
+    default='memory',
+    enum_values=['memory', 'gcp'],
+    help=(
+        'Smoke Detector time-series backend: memory (sample trajectories) or '
+        'gcp (Cloud Monitoring v3 ListTimeSeries).'
+    ),
+)
 _DEFAULT_PROJECT_ID = flags.DEFINE_string(
     'default_project_id',
     default='',
@@ -132,7 +153,12 @@ _OPERATOR_ROLES = frozenset({
 _ADMIN_ROLES = frozenset({models.UserRole.ADMIN})
 
 WorkflowType = Literal[
-    'full_audit', 'sre_triage', 'drift_check', 'finops', 'secops'
+    'full_audit',
+    'sre_triage',
+    'drift_check',
+    'finops',
+    'secops',
+    'smoke_detector',
 ]
 
 
@@ -201,6 +227,9 @@ class ProcessCreateRequest(pydantic.BaseModel):
   workflow: WorkflowType = 'full_audit'
   execution_mode: models.ExecutionMode | None = None
   desired_specs_json: str = ''
+  horizon_hours: float = pydantic.Field(
+      default=smoke_detector.DEFAULT_HORIZON_HOURS, gt=0.0, le=168.0
+  )
 
 
 class ContactOverrideRequest(pydantic.BaseModel):
@@ -249,6 +278,8 @@ def create_runtime(
     ),
     contacts_mode: str = 'memory',
     inventory_mode: str = 'memory',
+    security_mode: str = 'memory',
+    telemetry_mode: str = 'memory',
     default_project_id: str = models.DEFAULT_PROJECT_ID,
     default_organization_id: str = '',
     known_projects: tuple[str, ...] = (),
@@ -257,10 +288,14 @@ def create_runtime(
         cloud_resources.CloudResourceDataSource | None
     ) = None,
     scope_resolver: cloud_resources.ProjectScopeResolver | None = None,
+    security_scanner: security.SecurityScanner | None = None,
+    metric_series_provider: (
+        smoke_detector.MetricSeriesProvider | None
+    ) = None,
 ) -> tuple[
     runners.InMemoryRunner, guardrails.PolicyGate, gke_tools.GkeDay2Toolset
 ]:
-  """Initializes PolicyGate, resolvers, multi-service tools, and ADK runner."""
+  """Initializes PolicyGate, resolvers, scanners, tools, and ADK runner."""
   gate = guardrails.PolicyGate(
       configured_level=autonomy_level,
       execution_mode=execution_mode,
@@ -291,6 +326,23 @@ def create_runtime(
       if inventory_mode == 'gcp'
       else cloud_resources.InMemoryProjectScopeResolver()
   )
+  resolved_scanner: security.SecurityScanner = security_scanner or (
+      security.CompositeSecurityScanner((
+          security.PostureBaselineScanner(),
+          security.GcpSecurityCommandCenterScanner(),
+          security.GcpArtifactAnalysisScanner(),
+      ))
+      if security_mode == 'gcp'
+      else security.PostureBaselineScanner()
+  )
+  resolved_telemetry: smoke_detector.MetricSeriesProvider = (
+      metric_series_provider
+      or (
+          smoke_detector.GcpCloudMonitoringSeriesProvider()
+          if telemetry_mode == 'gcp'
+          else smoke_detector.InMemoryMetricSeriesProvider()
+      )
+  )
   toolset = gke_tools.GkeDay2Toolset(
       data_source=data_source,
       policy_gate=gate,
@@ -298,6 +350,10 @@ def create_runtime(
       default_project_id=default_project_id,
       resource_data_source=resolved_resources,
       scope_resolver=resolved_scope,
+      security_scanner=resolved_scanner,
+      security_mode=security_mode,
+      metric_series_provider=resolved_telemetry,
+      telemetry_mode=telemetry_mode,
   )
   root_agent = day2_agents.build_day2_platform_agent(
       toolset=toolset, policy_gate=gate
@@ -419,6 +475,8 @@ def _format_report_markdown(report: models.AdminReportDict) -> str:
       f"- **Essential Contacts Categories:** {categories}\n"
       f"- **Recipients:** {recipients}\n\n"
       f"## Summary\n\n{report['summary']}\n\n"
+      f"## Security / Remediation Recommendation\n\n"
+      f"{report['recommendation'] or '_See summary and recommended patch below._'}\n\n"
       f"## Routing Reason\n\n{report['reason']}\n\n"
       f"## Violated Rules\n\n{rules}\n\n"
       f"## Recommended Patch\n\n```yaml\n{patch}\n```\n"
@@ -582,39 +640,34 @@ def _run_deterministic_workflow(
             project_ids_csv=project_id,
             resource_types_csv=res_types_csv,
         )
-        for rec in finops_report['recommendations']:
-          rt_value = str(rec['resource_type'])
+        for item in finops_report['assessments']:
+          rt_value = str(item['resource_type'])
           res_enum = models.ResourceType(rt_value)
-          res_name = str(rec['resource_name'])
-          loc = str(rec['location'])
+          res_name = str(item['resource_name'])
+          loc = str(item['location'])
           if req.location and loc != req.location:
             continue
-          tier = models.ServiceTier(str(rec['tier']))
+          tier = models.ServiceTier(str(item['tier']))
+          rule_id = str(item['rule_id'])
+          action_type = str(item['remediation_action'])
+          confidence = float(item['confidence'])
+          summary = str(item['summary'])
+          recommendation = str(item['recommendation'])
+          patch = str(item['remediation_patch_yaml'])
           rec_id = store.new_id('rem')
-          summary = (
-              f"[{rt_value}] Rightsize {res_name} "
-              f"(save {rec['estimated_cpu_savings_pct']}% CPU, "
-              f"{rec['estimated_memory_savings_pct']}% memory)"
-          )
-          patch = (
-              f"project_id: {project_id}\n"
-              f"resource_type: {rt_value}\n"
-              f"resource_name: {res_name}\n"
-              f"recommended_total_cpu_millicores: {rec['recommended_cpu_millicores']}\n"
-              f"recommended_total_memory_mib: {rec['recommended_memory_mib']}"
-          )
           outcome = toolset.dispatch_recommendation(
               recommendation_id=rec_id,
-              action_type='propose_gitops_pr',
+              action_type=action_type,
               service_tier=tier.value,
               target_ratio=0.10,
               dry_run_passed=True,
-              confidence=0.92,
+              confidence=confidence,
               summary=summary,
               project_id=project_id,
               resource_type=rt_value,
               resource_name=res_name,
               categories_csv='BILLING,TECHNICAL',
+              recommendation=recommendation,
               recommended_patch_yaml=patch,
           )
           report_id = _record_dispatch_artifacts(
@@ -624,13 +677,15 @@ def _run_deterministic_workflow(
               resource_type=res_enum,
               location=loc,
               resource_name=res_name,
-              action_type='propose_gitops_pr',
+              action_type=action_type,
               service_tier=tier,
               target_ratio=0.10,
-              confidence=0.92,
+              confidence=confidence,
               summary=summary,
-              branch=f'day2/finops-{rt_value}-{res_name}',
+              branch=f'day2/finops-{rt_value}-{rule_id.lower()}',
               patch=patch,
+              recommendation=recommendation,
+              fix_available=action_type != 'publish_admin_report',
               outcome=outcome,
               state=state,
           )
@@ -645,9 +700,9 @@ def _run_deterministic_workflow(
                   location=loc,
                   resource_name=res_name,
                   category='finops',
-                  severity='medium',
+                  severity=str(item['severity']),
                   summary=summary,
-                  details=rec,
+                  details=item,
               )
           )
 
@@ -666,29 +721,36 @@ def _run_deterministic_workflow(
             continue
           tier = models.ServiceTier(str(item['tier']))
           finding_code = str(item['finding_id'])
-          rec_id = store.new_id('rem')
-          summary = (
-              f"[{rt_value}] Remediate {finding_code} on {res_name} "
-              f"(score {item['priority_score']}, tier {tier.value})"
+          finding_kind = str(item.get('finding_kind') or 'cve')
+          severity = str(item.get('severity') or 'MEDIUM').lower()
+          fix_avail = bool(item.get('fix_available', False))
+          action_type = str(
+              item.get('remediation_action') or 'propose_gitops_pr'
           )
-          patch = (
-              f"project_id: {project_id}\n"
-              f"resource_type: {rt_value}\n"
-              f"resource_name: {res_name}\n"
-              f"remediate_finding: {finding_code}"
+          recommendation = str(item.get('recommendation') or '')
+          patch = str(item.get('remediation_patch_yaml') or '')
+          confidence = 0.90 if fix_avail else 0.50
+          rec_id = store.new_id('rem')
+          pkg = str(item.get('package_name') or '')
+          fixed_ver = str(item.get('fixed_version') or '')
+          detail_tag = f' [{pkg} -> {fixed_ver}]' if pkg and fixed_ver else ''
+          summary = (
+              f'[{rt_value}/{severity.upper()}] {finding_code} on {res_name}'
+              f'{detail_tag} (score {item["priority_score"]}, tier {tier.value})'
           )
           outcome = toolset.dispatch_recommendation(
               recommendation_id=rec_id,
-              action_type='propose_gitops_pr',
+              action_type=action_type,
               service_tier=tier.value,
               target_ratio=0.10,
               dry_run_passed=True,
-              confidence=0.88,
+              confidence=confidence,
               summary=summary,
               project_id=project_id,
               resource_type=rt_value,
               resource_name=res_name,
               categories_csv='SECURITY,TECHNICAL',
+              recommendation=recommendation,
               recommended_patch_yaml=patch,
           )
           report_id = _record_dispatch_artifacts(
@@ -698,13 +760,15 @@ def _run_deterministic_workflow(
               resource_type=res_enum,
               location=loc,
               resource_name=res_name,
-              action_type='propose_gitops_pr',
+              action_type=action_type,
               service_tier=tier,
               target_ratio=0.10,
-              confidence=0.88,
+              confidence=confidence,
               summary=summary,
               branch=f'day2/secops-{rt_value}-{finding_code.lower()}',
               patch=patch,
+              recommendation=recommendation,
+              fix_available=fix_avail,
               outcome=outcome,
               state=state,
           )
@@ -718,14 +782,86 @@ def _run_deterministic_workflow(
                   resource_type=res_enum,
                   location=loc,
                   resource_name=res_name,
-                  category='cve',
-                  severity=(
-                      'high' if float(item['cvss_score']) >= 8.0 else 'medium'
-                  ),
+                  category='posture' if finding_kind == 'posture' else 'cve',
+                  severity=severity,
                   summary=summary,
                   details=item,
               )
           )
+
+      if req.workflow in ('full_audit', 'smoke_detector'):
+        fc_report = toolset.run_smoke_detector(
+            scope_type='single_project',
+            project_ids_csv=project_id,
+            resource_types_csv=res_types_csv,
+            horizon_hours=req.horizon_hours,
+        )
+        for fc in fc_report['forecasts']:
+          rt_value = str(fc['resource_type'])
+          res_enum = models.ResourceType(rt_value)
+          res_name = str(fc['resource_name'])
+          loc = str(fc['location'])
+          if req.location and loc != req.location:
+            continue
+          status = str(fc['status'])
+          summary = str(fc['summary'])
+          findings.append(
+              models.FindingRecord(
+                  finding_id=store.new_id('fnd'),
+                  run_id=run_id,
+                  project_id=project_id,
+                  resource_type=res_enum,
+                  location=loc,
+                  resource_name=res_name,
+                  category='smoke_detector',
+                  severity=str(fc['severity']),
+                  summary=summary,
+                  details=fc,
+              )
+          )
+          if status not in ('critical_imminent', 'warning_trending'):
+            continue
+          tier = models.ServiceTier(str(fc['tier']))
+          action_type = str(fc['remediation_action'])
+          confidence = float(fc['confidence'])
+          recommendation = f"{fc['likely_issue']} {fc['recommendation']}"
+          patch = str(fc['remediation_patch_yaml'])
+          rec_id = store.new_id('rem')
+          outcome = toolset.dispatch_recommendation(
+              recommendation_id=rec_id,
+              action_type=action_type,
+              service_tier=tier.value,
+              target_ratio=0.10,
+              dry_run_passed=True,
+              confidence=confidence,
+              summary=summary,
+              project_id=project_id,
+              resource_type=rt_value,
+              resource_name=res_name,
+              categories_csv='TECHNICAL_INCIDENTS,TECHNICAL',
+              recommendation=recommendation,
+              recommended_patch_yaml=patch,
+          )
+          report_id = _record_dispatch_artifacts(
+              rec_id=rec_id,
+              run_id=run_id,
+              project_id=project_id,
+              resource_type=res_enum,
+              location=loc,
+              resource_name=res_name,
+              action_type=action_type,
+              service_tier=tier,
+              target_ratio=0.10,
+              confidence=confidence,
+              summary=summary,
+              branch=f"day2/smoke-{rt_value}-{fc['metric_name']}",
+              patch=patch,
+              recommendation=recommendation,
+              outcome=outcome,
+              state=state,
+          )
+          if report_id:
+            report_ids.append(report_id)
 
   state.add_findings(findings)
   _sync_toolset_reports(toolset, state)
@@ -781,6 +917,8 @@ def _record_dispatch_artifacts(
     patch: str,
     outcome: models.RecommendationDispatchDict,
     state: store.PlatformStateStore,
+    recommendation: str = '',
+    fix_available: bool = True,
 ) -> str:
   admin_report = outcome.get('admin_report')
   report_id = admin_report['report_id'] if admin_report else ''
@@ -818,6 +956,8 @@ def _record_dispatch_artifacts(
           branch=branch,
           recommended_patch_yaml=patch,
           status=status,
+          recommendation=recommendation,
+          fix_available=fix_available,
           report_id=report_id,
           execution_status=exec_status,
       )
@@ -833,6 +973,8 @@ def build_fastapi_app(
     ),
     contacts_mode: str = 'memory',
     inventory_mode: str = 'memory',
+    security_mode: str = 'memory',
+    telemetry_mode: str = 'memory',
     default_project_id: str = models.DEFAULT_PROJECT_ID,
     scope_type: models.ScopeType = models.ScopeType.SINGLE_PROJECT,
     target_project_ids: tuple[str, ...] = (),
@@ -847,6 +989,10 @@ def build_fastapi_app(
         cloud_resources.CloudResourceDataSource | None
     ) = None,
     scope_resolver: cloud_resources.ProjectScopeResolver | None = None,
+    security_scanner: security.SecurityScanner | None = None,
+    metric_series_provider: (
+        smoke_detector.MetricSeriesProvider | None
+    ) = None,
 ) -> fastapi.FastAPI:
   """Constructs the FastAPI service and Day-2 management web interface."""
   initial_projects = target_project_ids or (default_project_id,)
@@ -867,12 +1013,16 @@ def build_fastapi_app(
       execution_mode=execution_mode,
       contacts_mode=contacts_mode,
       inventory_mode=inventory_mode,
+      security_mode=security_mode,
+      telemetry_mode=telemetry_mode,
       default_project_id=default_project_id,
       default_organization_id=initial_org,
       known_projects=initial_projects,
       contacts_resolver=contacts_resolver,
       resource_data_source=resource_data_source,
       scope_resolver=scope_resolver,
+      security_scanner=security_scanner,
+      metric_series_provider=metric_series_provider,
   )
   state: store.PlatformStateStore = state_store or store.InMemoryStateStore()
   api = fastapi.FastAPI(title='GCP Day-2 Agentic Platform')
@@ -913,6 +1063,8 @@ def build_fastapi_app(
             default_project_id=toolset.default_project_id,
             contacts_mode=contacts_mode,
             inventory_mode=inventory_mode,
+            security_mode=security_mode,
+            telemetry_mode=telemetry_mode,
         )
     )
 
@@ -941,6 +1093,8 @@ def build_fastapi_app(
         'scope_type': scope_cfg.scope_type.value,
         'contacts_mode': contacts_mode,
         'inventory_mode': inventory_mode,
+        'security_mode': security_mode,
+        'telemetry_mode': telemetry_mode,
     }
 
   @api.get('/v1/me')
@@ -1089,6 +1243,123 @@ def build_fastapi_app(
           project_id=target,
           resource_types_csv=resource_types,
           location=location,
+      )
+    except ValueError as exc:
+      raise fastapi.HTTPException(status_code=422, detail=str(exc)) from exc
+
+  @api.get('/v1/security/summary')
+  def security_summary(
+      request: fastapi.Request,
+      scope_type: models.ScopeType | None = None,
+      project_ids: str = '',
+      organization_id: str | None = None,
+      resource_types: str = '',
+  ) -> models.ScopeSecurityReport:
+    user = require_user(request, _ALL_ROLES)
+    parsed_ids = (
+        [p.strip() for p in project_ids.split(',') if p.strip()]
+        if project_ids.strip()
+        else None
+    )
+    normalized, resolved = _resolve_request_scope(
+        scope_type=scope_type,
+        project_ids=parsed_ids,
+        organization_id=organization_id,
+        defaults=scope_cfg,
+        toolset=toolset,
+        actor=user,
+    )
+    rt_csv = (
+        resource_types
+        if resource_types.strip()
+        else ','.join(rt.value for rt in scope_cfg.enabled_resource_types)
+    )
+    try:
+      return toolset.evaluate_scope_security(
+          scope_type=normalized.scope_type.value,
+          project_ids_csv=','.join(resolved),
+          organization_id=normalized.organization_id,
+          resource_types_csv=rt_csv,
+      )
+    except ValueError as exc:
+      raise fastapi.HTTPException(status_code=422, detail=str(exc)) from exc
+
+  @api.get('/v1/finops/summary')
+  def finops_summary(
+      request: fastapi.Request,
+      scope_type: models.ScopeType | None = None,
+      project_ids: str = '',
+      organization_id: str | None = None,
+      resource_types: str = '',
+  ) -> models.ScopeFinOpsReport:
+    user = require_user(request, _ALL_ROLES)
+    parsed_ids = (
+        [p.strip() for p in project_ids.split(',') if p.strip()]
+        if project_ids.strip()
+        else None
+    )
+    normalized, resolved = _resolve_request_scope(
+        scope_type=scope_type,
+        project_ids=parsed_ids,
+        organization_id=organization_id,
+        defaults=scope_cfg,
+        toolset=toolset,
+        actor=user,
+    )
+    rt_csv = (
+        resource_types
+        if resource_types.strip()
+        else ','.join(rt.value for rt in scope_cfg.enabled_resource_types)
+    )
+    try:
+      return toolset.evaluate_scope_finops(
+          scope_type=normalized.scope_type.value,
+          project_ids_csv=','.join(resolved),
+          organization_id=normalized.organization_id,
+          resource_types_csv=rt_csv,
+      )
+    except ValueError as exc:
+      raise fastapi.HTTPException(status_code=422, detail=str(exc)) from exc
+
+  @api.get('/v1/smoke-detector/forecast')
+  def smoke_detector_forecast(
+      request: fastapi.Request,
+      scope_type: models.ScopeType | None = None,
+      project_ids: str = '',
+      organization_id: str | None = None,
+      resource_types: str = '',
+      horizon_hours: float = fastapi.Query(
+          default=smoke_detector.DEFAULT_HORIZON_HOURS, gt=0.0, le=168.0
+      ),
+      include_healthy: bool = False,
+  ) -> models.ScopeForecastReport:
+    user = require_user(request, _ALL_ROLES)
+    parsed_ids = (
+        [p.strip() for p in project_ids.split(',') if p.strip()]
+        if project_ids.strip()
+        else None
+    )
+    normalized, resolved = _resolve_request_scope(
+        scope_type=scope_type,
+        project_ids=parsed_ids,
+        organization_id=organization_id,
+        defaults=scope_cfg,
+        toolset=toolset,
+        actor=user,
+    )
+    rt_csv = (
+        resource_types
+        if resource_types.strip()
+        else ','.join(rt.value for rt in scope_cfg.enabled_resource_types)
+    )
+    try:
+      return toolset.run_smoke_detector(
+          scope_type=normalized.scope_type.value,
+          project_ids_csv=','.join(resolved),
+          organization_id=normalized.organization_id,
+          resource_types_csv=rt_csv,
+          horizon_hours=horizon_hours,
+          include_healthy=include_healthy,
       )
     except ValueError as exc:
       raise fastapi.HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1318,6 +1589,7 @@ def build_fastapi_app(
         resource_type=original['resource_type'],
         resource_name=original['resource_name'],
         categories_csv=','.join(original['contact_categories']),
+        recommendation=original.get('recommendation', ''),
         recommended_patch_yaml=original['recommended_patch_yaml'],
         requires_human_approval=original['requires_human_approval'],
         violated_rules_csv=','.join(original['violated_rules']),
@@ -1469,6 +1741,7 @@ def build_fastapi_app(
         resource_name=rem.resource_name,
         repo=rem.repo,
         branch=rem.branch,
+        recommendation=rem.recommendation,
         recommended_patch_yaml=rem.recommended_patch_yaml,
         human_approved=rem.human_approved,
         requested_mode=requested_mode,
@@ -1703,6 +1976,8 @@ def main(argv: Sequence[str]) -> None:
         execution_mode=exec_mode,
         contacts_mode=_CONTACTS_MODE.value,
         inventory_mode=_INVENTORY_MODE.value,
+        security_mode=_SECURITY_MODE.value,
+        telemetry_mode=_TELEMETRY_MODE.value,
         default_project_id=default_project,
         scope_type=scope_type,
         target_project_ids=target_projects,
@@ -1719,6 +1994,8 @@ def main(argv: Sequence[str]) -> None:
       execution_mode=exec_mode,
       contacts_mode=_CONTACTS_MODE.value,
       inventory_mode=_INVENTORY_MODE.value,
+      security_mode=_SECURITY_MODE.value,
+      telemetry_mode=_TELEMETRY_MODE.value,
       default_project_id=default_project,
       default_organization_id=_ORGANIZATION_ID.value,
       known_projects=target_projects,

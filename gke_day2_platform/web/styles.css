@@ -216,3 +216,16 @@ th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; color: 
   overflow-x: auto;
   font-size: 12px;
 }
+
+.pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.sparkline {
+  width: 96px;
+  height: 28px;
+  display: block;
+}

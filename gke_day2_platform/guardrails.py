@@ -32,9 +32,10 @@ ACTION_MIN_LEVEL = immutabledict.immutabledict({
     'canary_patch_deploy': models.AutonomyLevel.L3_BOUNDED,
 })
 
-_MUTATING_TOOLS = frozenset({
-    'propose_gitops_pull_request',
-    'execute_assisted_restart',
+_MUTATING_TOOL_MIN_LEVEL = immutabledict.immutabledict({
+    'propose_gitops_pull_request': models.AutonomyLevel.L1_PR_COPILOT,
+    'execute_assisted_restart': models.AutonomyLevel.L2_ASSISTED,
+    'propose_canary_patch_plan': models.AutonomyLevel.L3_BOUNDED,
 })
 
 
@@ -264,9 +265,10 @@ class PolicyGate:
     """ADK before_tool_callback blocking unauthorized mutations at runtime."""
     agent_name = context.agent_name or 'unknown'
     active_mode = self.effective_execution_mode
-    if tool.name in _MUTATING_TOOLS and (
+    required_level = _MUTATING_TOOL_MIN_LEVEL.get(tool.name)
+    if required_level is not None and (
         active_mode != models.ExecutionMode.AUTOMATIC
-        or self.configured_level < models.AutonomyLevel.L1_PR_COPILOT
+        or self.configured_level < required_level
     ):
       msg = (
           f'Blocked mutating tool {tool.name!r}: '

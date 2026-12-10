@@ -14,14 +14,14 @@ from kubernetes import config as k8s_config
 
 from gke_day2_platform import cloud_resources
 from gke_day2_platform import contacts
+from gke_day2_platform import finops
 from gke_day2_platform import guardrails
 from gke_day2_platform import models
+from gke_day2_platform import security
+from gke_day2_platform import smoke_detector
 
 JsonScalar = str | int | float | bool | None
 JsonDict = dict[str, JsonScalar]
-
-_FINOPS_SAFETY_HEADROOM = 1.25
-_FINOPS_MIN_SAVINGS_PCT = 15.0
 
 
 class AdminNotifier(Protocol):
@@ -296,6 +296,12 @@ class GkeDay2Toolset:
           cloud_resources.CloudResourceDataSource | None
       ) = None,
       scope_resolver: cloud_resources.ProjectScopeResolver | None = None,
+      security_scanner: security.SecurityScanner | None = None,
+      security_mode: str = 'memory',
+      metric_series_provider: (
+          smoke_detector.MetricSeriesProvider | None
+      ) = None,
+      telemetry_mode: str = 'memory',
   ) -> None:
     self.data_source = data_source
     self.policy_gate = policy_gate
@@ -312,8 +318,17 @@ class GkeDay2Toolset:
     self.scope_resolver: cloud_resources.ProjectScopeResolver = (
         scope_resolver or cloud_resources.InMemoryProjectScopeResolver()
     )
+    self.security_scanner: security.SecurityScanner = (
+        security_scanner or security.PostureBaselineScanner()
+    )
+    self.security_mode = security_mode
+    self.metric_series_provider: smoke_detector.MetricSeriesProvider = (
+        metric_series_provider or smoke_detector.InMemoryMetricSeriesProvider()
+    )
+    self.telemetry_mode = telemetry_mode
     self.default_project_id = default_project_id
     self.proposed_prs: list[models.PrProposalDict] = []
+    self.scheduled_patches: list[models.PatchPlanDict] = []
     self.admin_reports: list[models.AdminReportDict] = []
 
   def _gke_snapshots_as_resources(
@@ -606,7 +621,7 @@ class GkeDay2Toolset:
       organization_id: str = '',
       resource_types_csv: str = '',
   ) -> models.ScopeFinOpsReport:
-    """Runs 1.25x P95 rightsizing evaluation across scoped projects/services."""
+    """Runs per-service FinOps Foundation evaluations across scoped assets."""
     scope_report = self.resolve_scope_projects(
         scope_type=scope_type,
         project_ids_csv=project_ids_csv,
@@ -615,9 +630,20 @@ class GkeDay2Toolset:
     res_types = cloud_resources.parse_resource_types(
         resource_types_csv.split(',') if resource_types_csv.strip() else None
     )
+    all_snapshots: list[models.CloudResourceSnapshot] = []
+    metrics_by_key: dict[tuple[str, str, str], JsonDict] = {}
     recs: list[models.ResourceFinOpsRecommendation] = []
     for project_id in scope_report['project_ids']:
       for snap in self.get_unified_resources(project_id, res_types):
+        all_snapshots.append(snap)
+        metrics_by_key[(snap.project_id, snap.resource_type.value, snap.name)] = (
+            self.query_resource_metrics(
+                snap.project_id,
+                snap.resource_type.value,
+                snap.location,
+                snap.name,
+            )
+        )
         computed = _compute_rightsizing_totals(
             units=snap.capacity_units,
             cpu_req=snap.cpu_provisioned_millicores,
@@ -643,11 +669,81 @@ class GkeDay2Toolset:
                 estimated_memory_savings_pct=mem_pct,
             )
         )
+    assessments = finops.evaluate_snapshots(all_snapshots, metrics_by_key)
+    (
+        total_cost,
+        total_savings,
+        compliance_pct,
+        by_service,
+        by_domain,
+        by_capability,
+    ) = finops.summarize_assessments(all_snapshots, assessments)
     return {
         'project_ids': scope_report['project_ids'],
         'resource_types': tuple(rt.value for rt in res_types),
+        'pricing_basis': finops.PRICING_BASIS,
         'recommendation_count': len(recs),
         'recommendations': [_resource_finding_to_dict(r) for r in recs],
+        'assessment_count': len(assessments),
+        'assessments': [_resource_finding_to_dict(a) for a in assessments],
+        'total_estimated_monthly_cost_usd': total_cost,
+        'total_estimated_monthly_savings_usd': total_savings,
+        'allocation_compliance_pct': compliance_pct,
+        'by_service': by_service,
+        'by_domain': by_domain,
+        'by_capability': by_capability,
+    }
+
+  def run_smoke_detector(
+      self,
+      scope_type: str = 'single_project',
+      project_ids_csv: str = '',
+      organization_id: str = '',
+      resource_types_csv: str = '',
+      horizon_hours: float = smoke_detector.DEFAULT_HORIZON_HOURS,
+      include_healthy: bool = False,
+  ) -> models.ScopeForecastReport:
+    """Forecasts emerging SLO/infrastructure risks from recent metric series."""
+    if horizon_hours <= 0.0:
+      raise ValueError('horizon_hours must be > 0.')
+    scope_report = self.resolve_scope_projects(
+        scope_type=scope_type,
+        project_ids_csv=project_ids_csv,
+        organization_id=organization_id,
+    )
+    res_types = cloud_resources.parse_resource_types(
+        resource_types_csv.split(',') if resource_types_csv.strip() else None
+    )
+    series_list: list[models.MetricSeries] = []
+    for project_id in scope_report['project_ids']:
+      snapshots = self.get_unified_resources(project_id, res_types)
+      series_list.extend(
+          self.metric_series_provider.list_series(
+              project_id=project_id,
+              resource_types=res_types,
+              snapshots=snapshots,
+          )
+      )
+    forecasts, monitored_count, by_status, by_service = (
+        smoke_detector.evaluate_series(
+            series_list,
+            horizon_hours=horizon_hours,
+            include_healthy=include_healthy,
+        )
+    )
+    return {
+        'project_ids': scope_report['project_ids'],
+        'resource_types': tuple(rt.value for rt in res_types),
+        'telemetry_mode': self.telemetry_mode,
+        'horizon_hours': horizon_hours,
+        'monitored_series_count': monitored_count,
+        'forecast_count': len(forecasts),
+        'imminent_count': by_status['critical_imminent'],
+        'warning_count': by_status['warning_trending'],
+        'watch_count': by_status['watch'],
+        'by_status': by_status,
+        'by_service': by_service,
+        'forecasts': [_resource_finding_to_dict(f) for f in forecasts],
     }
 
   def evaluate_scope_security(
@@ -657,7 +753,7 @@ class GkeDay2Toolset:
       organization_id: str = '',
       resource_types_csv: str = '',
   ) -> models.ScopeSecurityReport:
-    """Prioritizes CVEs/posture findings across scoped projects and services."""
+    """Runs CVE analysis, posture checks, and recommendation ranking."""
     scope_report = self.resolve_scope_projects(
         scope_type=scope_type,
         project_ids_csv=project_ids_csv,
@@ -666,43 +762,37 @@ class GkeDay2Toolset:
     res_types = cloud_resources.parse_resource_types(
         resource_types_csv.split(',') if resource_types_csv.strip() else None
     )
-    prioritized: list[models.PrioritizedSecurityFinding] = []
+    raw_items: list[models.RawSecurityFinding] = []
     for project_id in scope_report['project_ids']:
-      raw_items: list[models.RawSecurityFinding] = []
-      if models.ResourceType.GKE in res_types:
-        raw_items.extend(self._gke_cves_as_findings(project_id))
-      non_gke = tuple(rt for rt in res_types if rt != models.ResourceType.GKE)
-      if non_gke:
-        raw_items.extend(
-            self.resource_data_source.get_security_findings(project_id, non_gke)
+      snapshots = self.get_unified_resources(project_id, res_types)
+      raw_items.extend(
+          self.security_scanner.scan_project(project_id, res_types, snapshots)
+      )
+      if self.security_mode == 'memory':
+        if models.ResourceType.GKE in res_types:
+          raw_items.extend(self._gke_cves_as_findings(project_id))
+        non_gke = tuple(
+            rt for rt in res_types if rt != models.ResourceType.GKE
         )
-      for item in raw_items:
-        tier = models.ServiceTier(item['tier'])
-        cvss = float(item['cvss_score'])
-        exposed = bool(item['internet_exposed'])
-        fix_avail = bool(item['fix_available'])
-        prioritized.append(
-            models.PrioritizedSecurityFinding(
-                project_id=item['project_id'],
-                resource_type=models.ResourceType(item['resource_type']),
-                location=item['location'],
-                resource_name=item['resource_name'],
-                finding_id=item['finding_id'],
-                tier=tier,
-                cvss_score=cvss,
-                internet_exposed=exposed,
-                fix_available=fix_avail,
-                priority_score=_compute_security_priority(
-                    cvss, tier, exposed, fix_avail
-                ),
-                summary=item['summary'],
-            )
-        )
-    prioritized.sort(key=lambda f: f.priority_score, reverse=True)
+        if non_gke:
+          raw_items.extend(
+              self.resource_data_source.get_security_findings(
+                  project_id, non_gke
+              )
+          )
+    prioritized = security.prioritize_findings(raw_items)
+    by_severity, by_kind, fixable_count, exploited_count = (
+        security.summarize_findings(prioritized)
+    )
     return {
         'project_ids': scope_report['project_ids'],
         'resource_types': tuple(rt.value for rt in res_types),
+        'security_mode': self.security_mode,
         'finding_count': len(prioritized),
+        'fixable_count': fixable_count,
+        'exploited_count': exploited_count,
+        'by_severity': by_severity,
+        'by_kind': by_kind,
         'findings': [_resource_finding_to_dict(f) for f in prioritized],
     }
 
@@ -940,6 +1030,7 @@ class GkeDay2Toolset:
       service_tier: str = 'tier-2',
       target_ratio: float = 0.10,
       dry_run_passed: bool = True,
+      human_approved: bool = False,
   ) -> models.PrProposalDict:
     """Proposes a validated GitOps Pull Request (blocked in L0 read-only)."""
     tier_enum = models.ServiceTier(service_tier)
@@ -948,6 +1039,7 @@ class GkeDay2Toolset:
         service_tier=tier_enum,
         target_ratio=target_ratio,
         dry_run_passed=dry_run_passed,
+        human_approved=human_approved,
     )
     if not decision.allowed:
       return {
@@ -966,6 +1058,48 @@ class GkeDay2Toolset:
     self.proposed_prs.append(pr_record)
     return pr_record
 
+  def propose_canary_patch_plan(
+      self,
+      project_id: str,
+      resource_type: str,
+      resource_name: str,
+      finding_id: str,
+      patch_yaml: str,
+      summary: str,
+      service_tier: str = 'tier-2',
+      target_ratio: float = 0.10,
+      dry_run_passed: bool = True,
+      human_approved: bool = False,
+  ) -> models.PatchPlanDict:
+    """Records a bounded L3 canary patch plan (requires L3 + PolicyGate)."""
+    tier_enum = models.ServiceTier(service_tier)
+    decision = self.policy_gate.evaluate_action(
+        action_type='canary_patch_deploy',
+        service_tier=tier_enum,
+        target_ratio=target_ratio,
+        dry_run_passed=dry_run_passed,
+        human_approved=human_approved,
+    )
+    if not decision.allowed:
+      return {
+          'status': 'rejected',
+          'reason': decision.reason,
+          'violated_rules': list(decision.violated_rules),
+      }
+    plan: models.PatchPlanDict = {
+        'status': 'canary_plan_recorded',
+        'project_id': project_id,
+        'resource_type': models.ResourceType(resource_type).value,
+        'resource_name': resource_name,
+        'finding_id': finding_id,
+        'target_ratio': target_ratio,
+        'summary': summary,
+        'requires_human_approval': decision.requires_human_approval,
+        'patch_bytes': len(patch_yaml.encode('utf-8')),
+    }
+    self.scheduled_patches.append(plan)
+    return plan
+
   def publish_admin_report(
       self,
       recommendation_id: str,
@@ -977,6 +1111,7 @@ class GkeDay2Toolset:
       resource_type: str = 'gke',
       resource_name: str = '',
       categories_csv: str = '',
+      recommendation: str = '',
       recommended_patch_yaml: str = '',
       recipients_csv: str = '',
       requires_human_approval: bool = True,
@@ -1039,6 +1174,7 @@ class GkeDay2Toolset:
         'delivery_status': delivery_status,
         'reason': reason,
         'summary': summary,
+        'recommendation': recommendation,
         'recommended_patch_yaml': recommended_patch_yaml,
         'contact_categories': categories,
         'recipients': recipients,
@@ -1077,6 +1213,7 @@ class GkeDay2Toolset:
       resource_type: str = 'gke',
       resource_name: str = '',
       categories_csv: str = '',
+      recommendation: str = '',
       repo: str = 'example-org/gitops-gke',
       branch: str = 'day2/automated-remediation',
       recommended_patch_yaml: str = '',
@@ -1109,6 +1246,7 @@ class GkeDay2Toolset:
           resource_type=resource_type,
           resource_name=resource_name,
           categories_csv=categories_csv,
+          recommendation=recommendation,
           recommended_patch_yaml=recommended_patch_yaml,
           recipients_csv=recipients_csv,
           requires_human_approval=(
@@ -1144,6 +1282,7 @@ class GkeDay2Toolset:
           service_tier=service_tier,
           target_ratio=target_ratio,
           dry_run_passed=dry_run_passed,
+          human_approved=human_approved,
       )
       return {
           'recommendation_id': recommendation_id,
@@ -1160,10 +1299,49 @@ class GkeDay2Toolset:
           'execution_result': pr_result,
       }
 
+    if (
+        decision.disposition == models.RecommendationDisposition.EXECUTE
+        and action_type == 'canary_patch_deploy'
+    ):
+      patch_result = self.propose_canary_patch_plan(
+          project_id=resolved_project,
+          resource_type=resource_type,
+          resource_name=resource_name,
+          finding_id=recommendation_id,
+          patch_yaml=recommended_patch_yaml,
+          summary=summary,
+          service_tier=service_tier,
+          target_ratio=target_ratio,
+          dry_run_passed=dry_run_passed,
+          human_approved=human_approved,
+      )
+      return {
+          'recommendation_id': recommendation_id,
+          'project_id': resolved_project,
+          'resource_type': models.ResourceType(resource_type).value,
+          'resource_name': resource_name,
+          'disposition': decision.disposition.value,
+          'executed': patch_result.get('status') == 'canary_plan_recorded',
+          'notified': False,
+          'reason': decision.reason,
+          'requires_human_approval': (
+              decision.policy_decision.requires_human_approval
+          ),
+          'execution_result': patch_result,
+      }
+
     reason = decision.reason
     if (
         decision.disposition == models.RecommendationDisposition.EXECUTE
-        and action_type != 'propose_gitops_pr'
+        and action_type == 'publish_admin_report'
+    ):
+      reason = (
+          'No automated fix available; delivering security recommendation and '
+          'compensating controls to project Essential Contacts.'
+      )
+    elif (
+        decision.disposition == models.RecommendationDisposition.EXECUTE
+        and action_type not in ('propose_gitops_pr', 'canary_patch_deploy')
     ):
       reason = (
           f'Automated executor for {action_type!r} is not wired in MVP; '
@@ -1180,6 +1358,7 @@ class GkeDay2Toolset:
         resource_type=resource_type,
         resource_name=resource_name,
         categories_csv=categories_csv,
+        recommendation=recommendation,
         recommended_patch_yaml=recommended_patch_yaml,
         recipients_csv=recipients_csv,
         requires_human_approval=(
@@ -1211,36 +1390,21 @@ def _compute_rightsizing_totals(
     mem_req: int,
     mem_p95: int,
 ) -> tuple[int, int, int, int, float, float] | None:
-  """Computes total provisioned vs. 1.25x P95 CPU/memory when savings >= 15%."""
-  if units <= 0 or cpu_req <= 0 or mem_req <= 0:
-    return None
-  target_cpu = max(100, int(cpu_p95 * _FINOPS_SAFETY_HEADROOM))
-  target_mem = max(128, int(mem_p95 * _FINOPS_SAFETY_HEADROOM))
-  cpu_savings = (cpu_req - target_cpu) / float(cpu_req) * 100.0
-  mem_savings = (mem_req - target_mem) / float(mem_req) * 100.0
-  if (
-      cpu_savings < _FINOPS_MIN_SAVINGS_PCT
-      and mem_savings < _FINOPS_MIN_SAVINGS_PCT
-  ):
-    return None
-  return (
-      cpu_req * units,
-      target_cpu * units,
-      mem_req * units,
-      target_mem * units,
-      round(max(0.0, cpu_savings), 1),
-      round(max(0.0, mem_savings), 1),
+  """Delegates to the canonical FinOps Foundation rightsizing helper."""
+  return finops.compute_rightsizing_totals(
+      units=units,
+      cpu_req=cpu_req,
+      cpu_p95=cpu_p95,
+      mem_req=mem_req,
+      mem_p95=mem_p95,
   )
 
 
 def _compute_security_priority(
     cvss: float, tier: models.ServiceTier, exposed: bool, fix_avail: bool
 ) -> float:
-  """Composite remediation priority score shared across all GCP services."""
-  tier_bonus = 3.0 if tier == models.ServiceTier.TIER_0 else 1.5
-  exposure_bonus = 2.5 if exposed else 0.0
-  fix_bonus = 1.0 if fix_avail else 0.0
-  return round(cvss + tier_bonus + exposure_bonus + fix_bonus, 2)
+  """Delegates to the canonical security priority score helper."""
+  return security.compute_priority_score(cvss, tier, exposed, fix_avail)
 
 
 def _snapshot_to_dict(snap: models.CloudResourceSnapshot) -> dict[str, object]:

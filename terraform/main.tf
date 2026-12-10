@@ -25,6 +25,8 @@ locals {
     "roles/monitoring.viewer",
     "roles/logging.viewer",
     "roles/essentialcontacts.viewer",
+    "roles/securitycenter.findingsViewer",
+    "roles/containeranalysis.occurrences.viewer",
   ]
 
   host_runtime_roles = toset(concat(local.readonly_evaluation_roles, [
@@ -126,6 +128,8 @@ resource "google_cloud_run_v2_service" "day2_runtime" {
         "--cluster_mode=${var.cluster_mode}",
         "--inventory_mode=${var.inventory_mode}",
         "--contacts_mode=${var.contacts_mode}",
+        "--security_mode=${var.security_mode}",
+        "--telemetry_mode=${var.telemetry_mode}",
         "--default_project_id=${var.project_id}",
       ]
 

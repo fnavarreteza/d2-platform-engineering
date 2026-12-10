@@ -106,6 +106,28 @@ variable "contacts_mode" {
   }
 }
 
+variable "security_mode" {
+  description = "Security/CVE scanner backend (memory for posture baselines + CVE fixtures, baseline for posture baselines on live snapshots without SCC, or gcp for posture baselines + Security Command Center v1 + Artifact Analysis)."
+  type        = string
+  default     = "memory"
+
+  validation {
+    condition     = contains(["memory", "baseline", "gcp"], var.security_mode)
+    error_message = "security_mode must be memory, baseline, or gcp."
+  }
+}
+
+variable "telemetry_mode" {
+  description = "Smoke Detector metric history backend (memory for sample trajectories or gcp for Cloud Monitoring v3 ListTimeSeries)."
+  type        = string
+  default     = "memory"
+
+  validation {
+    condition     = contains(["memory", "gcp"], var.telemetry_mode)
+    error_message = "telemetry_mode must be memory or gcp."
+  }
+}
+
 variable "container_image" {
   description = "Artifact Registry image URI for the ADK Day-2 runtime."
   type        = string

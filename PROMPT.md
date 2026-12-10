@@ -1,50 +1,68 @@
-# Build Prompt: GKE Day-2 Agentic Engineering Platform (Gemini + Google ADK)
+# Build Prompt: Multi-Service GCP Day-2 Agentic Engineering Platform (Gemini + Google ADK)
 
-Use the prompt below verbatim (replacing the bracketed placeholders in **Target Defaults**) with Gemini or an AI coding agent to recreate the complete, standalone **GCP Day-2 Agentic Engineering Platform** (`v0.3.0`), supporting **single-project, multi-project, or full Google Cloud organization** scopes, unified evaluations across **GKE, Cloud SQL, GCE, Dataproc, and Vertex AI**, per-project **Google Cloud Essential Contacts** report delivery, **three operating modes** (`dry_run`, `notification_only`, `automatic`), and the **role-gated management web interface**.
+Use the consolidated prompt below verbatim (replacing the bracketed placeholders in **Target Defaults**) with Gemini or an AI coding agent to recreate the complete, standalone **GCP Day-2 Agentic Engineering Platform** (`v0.5.0`), covering **single-project, multi-project, or full Google Cloud organization** scopes, **GKE, Cloud SQL, GCE, Dataproc, and Vertex AI**, **per-service FinOps Foundation assessment modules**, a **predictive Smoke Detector forecasting engine**, **CVE analysis and deterministic security posture baselines**, per-project **Google Cloud Essential Contacts** report delivery, **three canonical operating modes** (`dry_run`, `notification_only`, `automatic`), the **7-tab role-gated management web console**, Terraform, Cloud Build, OPA policy, tests, and docs (see `MODULES_GUIDE.md` for an onboarding walkthrough of every file).
 
 ---
 
 ```text
 You are a Staff Platform Engineer and AI Systems Architect. Build a standalone,
-brownfield-first **GKE Day-2 Agentic Engineering Platform** using **Python
-3.12**, **Gemini**, **Google Agent Development Kit (ADK)**, **Google Cloud
-Asset Inventory v1**, **Google Cloud Essential Contacts v1**, **FastAPI**,
-**Open Policy Agent (OPA / Rego)**, **Terraform**, and **Google Cloud Run v2**.
+brownfield-first **Multi-Service GCP Day-2 Agentic Engineering Platform**
+(`v0.5.0`, retaining package name `gke_day2_platform` for repository continuity)
+using **Python 3.12**, **Gemini**, **Google Agent Development Kit (ADK)**,
+**Google Cloud Asset Inventory v1**, **Google Cloud Essential Contacts v1**,
+**Security Command Center v1**, **Artifact Analysis (Grafeas)**, **Google Cloud
+Monitoring v3**, **FastAPI**, **Open Policy Agent (OPA / Rego)**, **Terraform**,
+and **Google Cloud Run v2**.
 
 The platform overlays existing **GKE**, **Cloud SQL**, **GCE**, **Dataproc**,
 and **Vertex AI** deployments across a **single project** (`single_project`),
 an explicit list of **multiple projects** (`multi_project`), or an **entire
 Google Cloud organization** (`organization`) without rewriting applications or
 replacing Day-1 IaC/CI/CD pipelines. It operates under strict **Bounded Autonomy
-(L0–L3)** with three explicit operating modes (**Dry Run**, **Notification Only
-/ Report**, and **Automatic**), delivers per-project reports to verified
-recipients from **Google Cloud Essential Contacts**, and exposes a built-in
-**web interface** to view/export reports and manually manage operating setup,
-processes, users, project contacts, scan results, and remediations.
+(L0–L3)** with three canonical operating modes (**Dry Run**, **Notification Only
+/ Report**, and **Automatic**), delivers per-project reports strictly to
+verified recipients from **Google Cloud Essential Contacts**, and exposes a
+built-in zero-CDN **7-tab web console** to configure settings, preview scopes,
+launch/cancel workflows, inspect FinOps Foundation assessments and Smoke
+Detector forecasts, view/export/resend reports, review results and audit logs,
+manage users and project contact overrides, and manually handle remediations.
 
-## Target Defaults (Parameterize via flags/env/tfvars — do not hardcode secrets)
+## Target Defaults (Parameterize via flags/env/tfvars — never hardcode secrets)
 - Package name: `gke_day2_platform`
 - Default GCP region: `[REGION, e.g. us-central1]`
-- Sample GCP project IDs (fixtures/docs only): `[PROJECT_A, e.g. example-platform-pilot]`,
-  `[PROJECT_B, e.g. example-payments-prod]`
-- Sample GKE cluster names (fixtures/examples only): `[CLUSTER_A, e.g. prod-gke-cluster-1]`,
+- Sample GCP org ID (fixtures/docs only): `[ORG_ID, e.g. 123456789012]`
+- Sample GCP project IDs (fixtures/docs only):
+  `[PROJECT_A, e.g. example-platform-pilot]`,
+  `[PROJECT_B, e.g. example-payments-prod]`,
+  `[PROJECT_C, e.g. example-analytics-prod]`
+- Sample GKE cluster names (fixtures/examples only):
+  `[CLUSTER_A, e.g. prod-gke-cluster-1]`,
   `[CLUSTER_B, e.g. payments-gke-cluster-1]`
 - Workload Kubernetes labels: `[TIER_LABEL, e.g. platform.example.com/tier]`,
   `[PROJECT_LABEL, e.g. platform.example.com/project-id]`
 - Default GitOps repository placeholder: `[GITOPS_REPO, e.g. example-org/gitops-gke]`
 - Default daily audit schedule & timezone: `0 6 * * *` (`[TIMEZONE, e.g. UTC]`)
-- Default startup mode: `--autonomy_level=L0 --execution_mode=notification_only`
+- Default startup mode:
+  `--autonomy_level=L0 --execution_mode=notification_only --scope_type=single_project`
+- Default backend modes (independent protocols for phased rollout):
+  `--cluster_mode=memory --inventory_mode=memory --contacts_mode=memory --security_mode=memory --telemetry_mode=memory`
+  (Terraform defaults `contacts_mode = "gcp"` and the remaining four to `"memory"`
+  so initial Cloud Run deployments boot cleanly before live APIs are enabled.)
 - Gemini models:
   - Fast routing & telemetry model (`FLASH_MODEL`): `gemini-2.5-flash`
-  - Deep reasoning model (`PRO_MODEL`): `gemini-2.5-pro`
+  - Deep reasoning & risk model (`PRO_MODEL`): `gemini-2.5-pro`
 
-## Repository Layout
-Create the following standalone structure (no monorepo-specific import paths and
-no external frontend build toolchain or CDN dependencies so the UI runs cleanly
-behind `INGRESS_TRAFFIC_INTERNAL_ONLY` VPCs):
+## Repository Layout (42 files)
+Create this standalone structure with no monorepo-specific import paths and no
+external frontend build toolchain or CDN dependencies (so the console loads
+cleanly behind `INGRESS_TRAFFIC_INTERNAL_ONLY` VPCs):
 
 .
 ├── README.md
+├── PROMPT.md
+├── SPEC.md
+├── DEPLOYMENT_GUIDE.md
+├── MODULES_GUIDE.md
 ├── requirements.txt
 ├── .gcloudignore
 ├── .dockerignore
@@ -52,10 +70,20 @@ behind `INGRESS_TRAFFIC_INTERNAL_ONLY` VPCs):
 ├── gke_day2_platform/
 │   ├── __init__.py
 │   ├── models.py
+│   ├── store.py
 │   ├── cloud_resources.py
 │   ├── contacts.py
+│   ├── finops/
+│   │   ├── __init__.py
+│   │   ├── common.py
+│   │   ├── gke.py
+│   │   ├── cloud_sql.py
+│   │   ├── gce.py
+│   │   ├── dataproc.py
+│   │   └── vertex_ai.py
+│   ├── security.py
+│   ├── smoke_detector.py
 │   ├── guardrails.py
-│   ├── store.py
 │   ├── gke_tools.py
 │   ├── agents.py
 │   ├── server.py
@@ -86,19 +114,18 @@ behind `INGRESS_TRAFFIC_INTERNAL_ONLY` VPCs):
 
 ### 1. `gke_day2_platform/models.py`
 Use `from __future__ import annotations`, strict type hints, immutable
-`@dataclasses.dataclass(frozen=True)` records, `enum` types, and JSON-serializable
+`@dataclasses.dataclass(frozen=True)` records, `enum` types, and JSON-ready
 `TypedDict` contracts:
-- Enums:
+- Enums (single canonical values — no duplicate aliases):
+  - `ScopeType(str, enum.Enum)`: `SINGLE_PROJECT = "single_project"`,
+    `MULTI_PROJECT = "multi_project"`, `ORGANIZATION = "organization"`.
+  - `ResourceType(str, enum.Enum)`: `GKE = "gke"`, `CLOUD_SQL = "cloud_sql"`,
+    `GCE = "gce"`, `DATAPROC = "dataproc"`, `VERTEX_AI = "vertex_ai"` (plus
+    `ALL_RESOURCE_TYPES` tuple).
   - `AutonomyLevel(enum.IntEnum)`: `L0_OBSERVER = 0`, `L1_PR_COPILOT = 1`,
     `L2_ASSISTED = 2`, `L3_BOUNDED = 3`.
-  - `ExecutionMode(str, enum.Enum)` (three canonical modes — no duplicate aliases):
-    - `DRY_RUN = "dry_run"` — simulate evaluation and resolve contacts; never
-      mutate clusters, open PRs, or send external notifications.
-    - `NOTIFICATION_ONLY = "notification_only"` — never mutate or open PRs;
-      deliver structured reports to the target project's Essential Contacts.
-    - `AUTOMATIC = "automatic"` — execute bounded action when `PolicyGate`,
-      confidence, and Tier-0 approval rules pass; otherwise automatically
-      downgrade to `notification_only` and notify project Essential Contacts.
+  - `ExecutionMode(str, enum.Enum)`: `DRY_RUN = "dry_run"`,
+    `NOTIFICATION_ONLY = "notification_only"`, `AUTOMATIC = "automatic"`.
   - `RecommendationDisposition(str, enum.Enum)`: `DRY_RUN = "dry_run"`,
     `NOTIFICATION_ONLY = "notification_only"`, `EXECUTE = "execute"`.
   - `ServiceTier(str, enum.Enum)`: `TIER_0 = "tier-0"`, `TIER_1 = "tier-1"`,
@@ -110,278 +137,320 @@ Use `from __future__ import annotations`, strict type hints, immutable
   - `RemediationStatus(str, enum.Enum)`: `PENDING_REVIEW`, `APPROVED`,
     `EXECUTED`, `REJECTED`, `DRY_RUN_PREVIEW`.
 - Frozen dataclasses:
-  - `EssentialContact` (`project_id`, `email`, `categories`, `validation_state`,
-    `language_tag`, `source` [`gcp_essential_contacts` | `manual_override`],
-    `resource_name`).
-  - `PlatformSettings` (`autonomy_level`, `execution_mode`,
-    `max_blast_radius_ratio`, `min_confidence`, `default_project_id`,
-    `contacts_mode`).
-  - `ConsoleUser` (`user_id`, `email`, `display_name`, `role`,
-    `assigned_projects`, `active`).
-  - `ProcessRun` (`run_id`, `project_id`, `cluster_name`, `workflow`,
-    `execution_mode`, `status`, `initiated_by`, `started_at_utc`,
-    `finished_at_utc`, `summary`, `finding_count`, `report_ids`).
-  - `FindingRecord` (`finding_id`, `run_id`, `project_id`, `cluster_name`,
-    `namespace`, `deployment`, `category`, `severity`, `summary`, `details`).
-  - `RemediationRecord` (`remediation_id`, `run_id`, `project_id`,
-    `cluster_name`, `namespace`, `deployment`, `action_type`, `service_tier`,
-    `target_ratio`, `confidence`, `dry_run_passed`, `summary`, `repo`, `branch`,
-    `recommended_patch_yaml`, `status`, `human_approved`, `approved_by`,
-    `approved_at_utc`, `rejected_by`, `rejection_reason`, `report_id`,
-    `execution_status`).
-  - Existing domain records (`GkeDeploymentSnapshot` with `project_id`,
-    `DriftFinding`, `FinOpsRecommendation`, `CveFinding`, `PolicyDecision`,
-    `RecommendationDecision`, `AuditRecord`).
-- `TypedDict` contracts: `RawCveInput` (including `project_id`),
-  `DeploymentListReport`, `DriftReport`, `FinOpsReport`, `CveReport`,
-  `ProjectContactsReport`, `PolicyDecisionDict`, `PrProposalDict` (`total=False`),
-  `AdminReportDict` (including `project_id`, `contact_categories`,
-  `delivery_status` [`simulated_dry_run` | `sent` | `no_contacts_found`], and
-  resolved `recipients`), and `RecommendationDispatchDict` (including
-  `project_id` and `notified`).
+  - `EvaluationScope`, `CloudResourceSnapshot`, `GkeDeploymentSnapshot`
+    (with `project_id`), `DriftFinding`, `ResourceDriftFinding`,
+    `FinOpsRecommendation`, `ResourceFinOpsRecommendation`, `FinOpsAssessment`
+    (includes `rule_id`, `framework_domain`, `framework_capability`, reference
+    USD cost/savings fields, `summary`, `recommendation`, `remediation_action`,
+    `remediation_patch_yaml`, `confidence`), `MetricSeries`,
+    `SmokeDetectorForecast` (includes trend `slope_per_hour`, `r_squared`,
+    `baseline_ewma`, `z_score`, `accelerating`, `predicted_value_at_horizon`,
+    `time_to_breach_hours`, `status`, `severity`, `risk_score`, `confidence`,
+    `likely_issue`, `summary`, `recommendation`, `remediation_action`,
+    `remediation_patch_yaml`, `recent_values`, `source`), `CveFinding`,
+    `PrioritizedSecurityFinding` (includes `finding_kind`, `severity`,
+    `exploit_known`, `package_name`, `installed_version`, `fixed_version`,
+    `recommendation`, `remediation_action`, `remediation_patch_yaml`, `source`),
+    `EssentialContact`, `PlatformSettings` (`autonomy_level`, `execution_mode`,
+    `max_blast_radius_ratio`, `min_confidence`, `scope_type`,
+    `target_project_ids`, `organization_id`, `enabled_resource_types`,
+    `default_project_id`, `contacts_mode`, `inventory_mode`, `security_mode`,
+    `telemetry_mode`), `ConsoleUser`, `ProcessRun` (`run_id`, `scope_type`,
+    `target_project_ids`, `organization_id`, `resource_types`, `cluster_name`,
+    `workflow`, `execution_mode`, `status`, `initiated_by`, `started_at_utc`,
+    `finished_at_utc`, `summary`, `finding_count`, `report_ids`),
+    `FindingRecord` (tagged with `project_id`, `resource_type`, `location`,
+    `resource_name`), `RemediationRecord` (tagged with `resource_type`,
+    `location`, `resource_name`, `recommendation`, `fix_available`, approval/
+    rejection metadata, `report_id`, `execution_status`), `PolicyDecision`,
+    `RecommendationDecision`, `AuditRecord`.
+- `TypedDict` contracts: `RawCveInput`, `RawSecurityFinding` (`total=False`),
+  `DeploymentListReport`, `CloudResourceListReport`, `ScopeResolutionReport`,
+  `DriftReport`, `ResourceDriftReport`, `FinOpsReport`, `ScopeFinOpsReport`
+  (includes `pricing_basis`, `recommendations`, `assessments`,
+  `total_estimated_monthly_cost_usd`, `total_estimated_monthly_savings_usd`,
+  `allocation_compliance_pct`, `by_service`, `by_domain`, `by_capability`),
+  `ScopeForecastReport` (`telemetry_mode`, `horizon_hours`,
+  `monitored_series_count`, `forecast_count`, `imminent_count`,
+  `warning_count`, `watch_count`, `by_status`, `by_service`, `forecasts`),
+  `CveReport`, `ScopeSecurityReport` (`security_mode`, `finding_count`,
+  `fixable_count`, `exploited_count`, `by_severity`, `by_kind`, `findings`),
+  `ProjectContactsReport`, `PolicyDecisionDict`, `PrProposalDict`
+  (`total=False`), `PatchPlanDict` (`total=False`), `AdminReportDict`
+  (including `project_id`, `resource_type`, `resource_name`, `recommendation`,
+  `contact_categories`, `delivery_status` [`simulated_dry_run` | `sent` |
+  `no_contacts_found`], `recipients`), and `RecommendationDispatchDict`
+  (`execution_result: PrProposalDict | PatchPlanDict`).
 
-- Scope & multi-service types:
-  - `ScopeType(str, enum.Enum)`: `SINGLE_PROJECT = "single_project"`,
-    `MULTI_PROJECT = "multi_project"`, `ORGANIZATION = "organization"`.
-  - `ResourceType(str, enum.Enum)`: `GKE = "gke"`, `CLOUD_SQL = "cloud_sql"`,
-    `GCE = "gce"`, `DATAPROC = "dataproc"`, `VERTEX_AI = "vertex_ai"`.
-  - Frozen dataclasses: `EvaluationScope`, `CloudResourceSnapshot`,
-    `ResourceDriftFinding`, `ResourceFinOpsRecommendation`, and
-    `PrioritizedSecurityFinding`. Tag `AdminReportDict`, `FindingRecord`, and
-    `RemediationRecord` with `resource_type` and `resource_name` (plus
-    `location`), and store `scope_type`, `target_project_ids`,
-    `organization_id`, and `resource_types` on `PlatformSettings` and
-    `ProcessRun`.
+### 2. `gke_day2_platform/cloud_resources.py`
+Implement scope resolution and multi-service inventory via **Google Cloud Asset
+Inventory v1** (`google-cloud-asset>=4.5.0`):
+- `normalize_organization_id`, `parse_resource_types`, and `validate_scope`
+  (1 project for `single_project`, `>= 1` unique projects for `multi_project`,
+  non-empty numeric `organization_id` stripping optional `organizations/` for
+  `organization`).
+- `ProjectScopeResolver` protocol: `InMemoryProjectScopeResolver` (seeded with
+  3 projects under `[ORG_ID]`) and `GcpProjectScopeResolver` calling
+  `AssetServiceClient().search_all_resources(scope=f"organizations/{org_id}", asset_types=["cloudresourcemanager.googleapis.com/Project"], query="state:ACTIVE")`,
+  reading `additional_attributes["projectId"]` for recursive folder discovery.
+- `CloudResourceDataSource` protocol: `InMemoryCloudResourceDataSource`
+  (fixtures covering `cloud_sql`, `gce`, `dataproc`, and `vertex_ai` across the
+  3 projects, plus sample CVE records with package metadata including an
+  exploited critical GCE kernel CVE `CVE-2026-4305` and an unfixable Vertex AI
+  CVE `CVE-2026-4507`) and `GcpCloudAssetDataSource` querying
+  `sqladmin.googleapis.com/Instance`, `compute.googleapis.com/Instance`,
+  `dataproc.googleapis.com/Cluster`, and `aiplatform.googleapis.com/Endpoint`
+  (keeping point-in-time Cloud Monitoring P95, logs, and Admin Activity changes
+  as explicit stubs).
 
-### 1b. `gke_day2_platform/cloud_resources.py`
-Implement scope resolution and multi-service inventory using **Google Cloud
-Asset Inventory v1** (`google-cloud-asset>=4.5.0`):
-- `validate_scope(scope)`: require 1 project for `single_project`, `>= 1`
-  unique projects for `multi_project`, and a non-empty `organization_id`
-  (stripping optional `organizations/` prefix) for `organization`.
-- `ProjectScopeResolver` protocol with `InMemoryProjectScopeResolver` (seeded
-  with 3 projects across a sample org) and `GcpProjectScopeResolver` calling
-  `AssetServiceClient().search_all_resources` with
-  `scope=f"organizations/{org_id}"`,
-  `asset_types=["cloudresourcemanager.googleapis.com/Project"]`, and
-  `query="state:ACTIVE"`, reading `additional_attributes["projectId"]` so
-  projects nested under folders are discovered recursively.
-- `CloudResourceDataSource` protocol with `InMemoryCloudResourceDataSource`
-  (deterministic fixtures covering `cloud_sql`, `gce`, `dataproc`, and
-  `vertex_ai` across the 3 projects) and `GcpCloudAssetDataSource` querying
-  `container.googleapis.com/Cluster`, `sqladmin.googleapis.com/Instance`,
-  `compute.googleapis.com/Instance`, `dataproc.googleapis.com/Cluster`, and
-  `aiplatform.googleapis.com/Endpoint` (keeping Cloud Monitoring P95, Cloud
-  Logging, and Security Command Center findings as explicit stubs in live mode).
-- Reuse a single FinOps helper (`1.25x` P95 headroom, `>= 15%` savings floor)
-  and a single security priority formula (`cvss + tier_bonus + exposure_bonus +
-  fix_bonus`) across all five services, dispatching reports strictly per
-  project so each project's Essential Contacts receive only their project's
-  findings.
-
-### 2. `gke_day2_platform/contacts.py`
-Implement per-project Google Cloud Essential Contacts v1 resolution:
-- Accept only the official `NotificationCategory` values: `ALL`, `SUSPENSION`,
+### 3. `gke_day2_platform/contacts.py`
+Implement per-project **Google Cloud Essential Contacts v1** resolution
+(`google-cloud-essential-contacts>=1.15.0`):
+- Accept only official `NotificationCategory` values (`ALL`, `SUSPENSION`,
   `SECURITY`, `TECHNICAL`, `BILLING`, `LEGAL`, `PRODUCT_UPDATES`,
-  `TECHNICAL_INCIDENTS`.
-- Map Day-2 actions to target categories (do not blindly request `ALL` in
-  `ComputeContactsRequest`, since GCP already returns contacts subscribed to
-  `ALL` when querying specific categories):
+  `TECHNICAL_INCIDENTS`).
+- Map Day-2 actions to specific target categories (omit `ALL` in
+  `ComputeContactsRequest` since GCP automatically includes contacts subscribed
+  to `ALL` when specific categories are queried):
   - SRE / restart / scale -> `("TECHNICAL_INCIDENTS", "TECHNICAL")`
   - Drift / policy validation / generic GitOps PR / report -> `("TECHNICAL",)`
-  - FinOps / orphan resource cleanup -> `("BILLING", "TECHNICAL")`
+  - FinOps / orphan cleanup -> `("BILLING", "TECHNICAL")`
   - CVE prioritization / canary patch -> `("SECURITY", "TECHNICAL")`
-- Define `EssentialContactsResolver` protocol (`resolve_contacts`,
-  `add_override`, `remove_override`, `list_projects`).
-- Exclude contacts with `validation_state == "INVALID"` by default (allow
-  `include_invalid=True` for console inspection), deduplicate case-insensitively
-  by email while merging subscribed categories, and merge read-through
-  project-local `manual_override` entries without mutating upstream GCP
-  Essential Contacts.
-- Implement `InMemoryEssentialContactsResolver` (seeded with multiple contacts
-  across `[PROJECT_A]` and `[PROJECT_B]`, including inherited `ALL` and an
-  `INVALID` entry for verification).
-- Implement `GcpEssentialContactsResolver` using `google.cloud.essential_contacts_v1`
-  (`google-cloud-essential-contacts>=1.15.0`) calling
-  `EssentialContactsServiceClient().compute_contacts(request=ComputeContactsRequest(parent=f"projects/{project_id}", notification_categories=...))`
-  so contacts inherited from parent folders or organizations are included.
+- `EssentialContactsResolver` protocol with `_OverrideMixin` for read-through
+  project-local `manual_override` records (never mutating upstream GCP contacts),
+  `InMemoryEssentialContactsResolver` (seeded across all 3 projects including
+  inherited `ALL` and an `INVALID` entry), and `GcpEssentialContactsResolver`
+  calling `EssentialContactsServiceClient().compute_contacts`. Exclude
+  `validation_state == "INVALID"` by default (toggleable with
+  `include_invalid=True`) and deduplicate emails case-insensitively.
 
-### 3. `gke_day2_platform/guardrails.py`
-- Constants: `MAX_BLAST_RADIUS_RATIO = 0.20`,
-  `MIN_AUTO_EXECUTION_CONFIDENCE = 0.85`, immutable `ACTION_MIN_LEVEL` mapping
-  (unknown actions default to `L3_BOUNDED`), and
-  `_MUTATING_TOOLS = frozenset({"propose_gitops_pull_request", "execute_assisted_restart"})`.
-- Default runtime posture: `configured_level=L0_OBSERVER`,
-  `execution_mode=NOTIFICATION_ONLY`.
-- Scope per-request `execution_mode` overrides with `contextvars.ContextVar`
-  exposed via `effective_execution_mode` and `override_execution_mode(mode)`.
-- `evaluate_action(...)`: enforce `AUTONOMY_INSUFFICIENT`,
-  `BLAST_RADIUS_EXCEEDED`, `DRY_RUN_REQUIRED` (for `min_level >= L1`), and
-  `TIER0_HUMAN_APPROVAL_REQUIRED` (for `tier-0` at `L2+`).
-- `decide_disposition(...)`:
-  - `dry_run` -> `DRY_RUN`
-  - `notification_only` -> `NOTIFICATION_ONLY`
-  - `automatic` when `!allowed`, `confidence < min_confidence`, or unapproved
-    `tier-0` -> `NOTIFICATION_ONLY` (safe downgrade)
-  - `automatic` otherwise -> `EXECUTE`
-- `before_tool_callback(tool, args, context)`: block `_MUTATING_TOOLS` whenever
-  `effective_execution_mode != AUTOMATIC` or `configured_level < L1_PR_COPILOT`,
-  logging `Day2Audit` with agent, tool, level, mode, allowed status, and
-  `sorted(args.keys())` only.
+### 4. `gke_day2_platform/finops/` (Per-Service FinOps Foundation Modules)
+Create `common.py`, `__init__.py` (`EVALUATORS_BY_RESOURCE`,
+`evaluate_resource`, `evaluate_snapshots`, `compute_rightsizing_totals`,
+`summarize_assessments`, `PRICING_BASIS = "reference_list_estimate_usd"`), and
+five dedicated service modules exporting `evaluate(snapshot, metrics=None)`:
+- Canonical `compute_rightsizing_totals()` in `common.py` (`1.25x` P95 headroom,
+  `100m` CPU / `128Mi` RAM floors, skipping `units <= 0`, `cpu_req <= 0`, or
+  `mem_req <= 0`, threshold `>= 15%`). Reuse this helper from `gke_tools.py`.
+- Align every `FinOpsAssessment` to official FinOps Foundation domains and
+  capabilities: `Understand Usage & Cost` -> `Allocation` (mandatory labels
+  `cost-center`, `owner`, `env`); `Optimize Usage & Cost` -> `Workload
+  Optimization`, `Rate Optimization`, `Architecting & Workload Placement`, and
+  `Sustainability`.
+- Service modules:
+  - `gke.py`: `FINOPS-GKE-001` (request rightsizing), `FINOPS-GKE-002` (HPA
+    `minReplicas` when `capacity_units >= 4` and CPU P95 `< 35%`),
+    `FINOPS-GKE-003` (1-yr GKE/Compute Flexible CUD when steady `>= 60%` on
+    `tier-0`/`tier-1`, emitted as `publish_admin_report`), `FINOPS-GKE-004`
+    (Spot node selector for `tier-2`/`non-prod`), `FINOPS-GKE-ALLOC`.
+  - `cloud_sql.py`: `FINOPS-SQL-001` (tier rightsizing), `FINOPS-SQL-002` (CUD
+    review), `FINOPS-SQL-003` (non-prod off-hours stop / `ZONAL`),
+    `FINOPS-SQL-004` (public IPv4 charge removal), `FINOPS-SQL-ALLOC`.
+  - `gce.py`: `FINOPS-GCE-001` (idle VM snapshot & stop under `Sustainability`
+    when CPU P95 `< 10%` and RAM P95 `< 15%` for non-`tier-0`,
+    `cleanup_unattached_resource`) or `FINOPS-GCE-002` (VM rightsizing),
+    `FINOPS-GCE-003` (previous-generation `n1-*`/`f1-*`/`g1-*` modernization),
+    `FINOPS-GCE-004` (Compute CUD), `FINOPS-GCE-005` (Spot VM),
+    `FINOPS-GCE-ALLOC`.
+  - `dataproc.py`: `FINOPS-DP-001` (worker rightsizing), `FINOPS-DP-002`
+    (ephemeral `idle_delete_ttl: 1800s` / Dataproc Serverless), `FINOPS-DP-003`
+    (YARN autoscaling policy when `capacity_units >= 4`), `FINOPS-DP-004` (Spot
+    secondary workers), `FINOPS-DP-ALLOC`.
+  - `vertex_ai.py`: `FINOPS-VAI-001` (endpoint rightsizing), `FINOPS-VAI-002`
+    (`minReplicaCount` / Batch Prediction when `capacity_units >= 2` and CPU
+    P95 `< 35%`), `FINOPS-VAI-003` (underutilized GPU when `accelerator` is set
+    and `accelerator_duty_cycle_pct < 30`), `FINOPS-VAI-004` (legacy CPU shape
+    modernization), `FINOPS-VAI-005` (baseline commitment review),
+    `FINOPS-VAI-ALLOC`.
+- Cap combined estimated monthly savings per resource at that resource's
+  estimated monthly reference cost so overlapping levers never exceed 100%, and
+  sort descending by `(estimated_monthly_savings_usd, severity_rank, rule_id)`.
 
-### 4. `gke_day2_platform/store.py`
-Define `PlatformStateStore` protocol and `InMemoryStateStore` (replaceable with
-Cloud SQL or Firestore) for managed users (seeded in memory mode with `admin`,
-`operator`, and `viewer` example users), process runs, diagnostic findings,
-reports (filterable by `project_id`, `disposition`, and search text `q`), and
-remediation records (filterable by `project_id` and `status`).
+### 5. `gke_day2_platform/security.py`
+Implement unified CVE analysis, posture baselines, recommendations, and
+read-only GCP scanner connectors:
+- `severity_from_cvss`, `compute_priority_score(cvss, tier, exposed, fix_avail,
+  exploit_known=False)` (`cvss + tier_bonus[3.0|1.5] + exposure_bonus[2.5|0.0]
+  + fix_bonus[1.0|0.0] + exploit_bonus[2.0|0.0]`), `prioritize_findings`
+  (dedupes on `(project_id, resource_type, resource_name, finding_id)`), and
+  `summarize_findings`.
+- `build_recommendation(item)` -> `(recommendation, remediation_action,
+  remediation_patch_yaml)`: unfixable findings (`fix_available=False`) produce
+  compensating-control guidance and `publish_admin_report` (never auto-executed,
+  even at `L3` `automatic`); posture rules and fixable `gke`/`cloud_sql`/
+  `vertex_ai` CVEs map to `propose_gitops_pr` (`L1`); fixable `gce`/`dataproc`
+  CVEs map to `canary_patch_deploy` (`L3`).
+- `evaluate_posture_baselines(snapshots)`: `POSTURE-SQL-001` (public IPv4),
+  `POSTURE-SQL-002` (backups disabled), `POSTURE-SQL-003` (TLS not enforced),
+  `POSTURE-GCE-001` (Shielded VM disabled), `POSTURE-GCE-002` (external IP),
+  `POSTURE-DP-001` (missing `idle_delete_ttl`), `POSTURE-DP-002` (external node
+  IPs), `POSTURE-VAI-001` (`:latest` serving image tag), `POSTURE-GKE-001`
+  (`:latest` Deployment image tag).
+- `SecurityScanner` protocol: `PostureBaselineScanner`,
+  `GcpSecurityCommandCenterScanner` (`google-cloud-securitycenter>=1.48.0`,
+  `SecurityCenterClient().list_findings(parent=f"projects/{project_id}/sources/-", filter='state="ACTIVE"')`),
+  `GcpArtifactAnalysisScanner` (`google-cloud-containeranalysis>=2.23.0`,
+  `from google.cloud.devtools import containeranalysis_v1`,
+  `ContainerAnalysisClient().get_grafeas_client().list_occurrences(parent=f"projects/{project_id}", filter='kind="VULNERABILITY"')`,
+  respecting requested `resource_types` when `by_image` is empty), and
+  `CompositeSecurityScanner`.
+- Support `--security_mode`: `memory` (baselines + CVE fixtures), `baseline`
+  (baselines only, no SCC required), and `gcp` (`CompositeSecurityScanner`).
 
-### 5. `gke_day2_platform/gke_tools.py`
-- Inject `ClusterDataSource`, `PolicyGate`, `AdminNotifier`,
-  `EssentialContactsResolver`, and `default_project_id`.
-- Expose 12 typed ADK tool methods: the 11 core inventory/drift/SRE/FinOps/CVE/
-  policy/PR/report/dispatch tools plus `list_project_essential_contacts(project_id="", categories_csv="", include_invalid=False)`.
-- `analyze_finops_rightsizing`: `1.25x` P95 headroom (floors `100m` CPU, `128Mi`
-  memory), skipping workloads where `replicas_desired <= 0`,
-  `cpu_request_millicores <= 0`, or `memory_request_mib <= 0`, threshold `>= 15%`.
-- `prioritize_reachable_cves`: `round(cvss + tier_bonus + exposure_bonus + fix_bonus, 2)`
-  (`tier_bonus`: `3.0` for `tier-0` else `1.5`; `exposure_bonus`: `2.5` if
-  exposed else `0.0`; `fix_bonus`: `1.0` if fix available else `0.0`).
-- `publish_admin_report`: resolve project Essential Contacts matching the
-  action's categories (merging optional `recipients_csv`, deduplicated); in
-  `dry_run` (or `simulate_only=True`), record `delivery_status="simulated_dry_run"`
-  and `disposition="dry_run"` without calling `admin_notifier.notify()`; when
-  zero valid contacts exist, record `delivery_status="no_contacts_found"` without
-  fabricating a fallback recipient; otherwise record `delivery_status="sent"`
-  and invoke `admin_notifier.notify(report)`.
-- `dispatch_recommendation`: honor `DRY_RUN` (`executed=False, notified=False`),
-  `EXECUTE` (invoke `propose_gitops_pull_request` for `propose_gitops_pr`;
-  safely downgrade unimplemented L2/L3 executors to `notification_only`), and
-  `NOTIFICATION_ONLY`.
-- Seed `InMemoryClusterDataSource` with sample deployments and CVEs spanning
-  both `[PROJECT_A]` and `[PROJECT_B]`.
+### 6. `gke_day2_platform/smoke_detector.py`
+Implement pure-Python deterministic metric forecasting across all 5 services:
+- `METRIC_THRESHOLDS` defining warning/critical thresholds, units, likely issue,
+  recommendation, remediation action, and verified GCP Monitoring descriptor
+  mappings (`kubernetes.io/container/memory/limit_utilization`,
+  `cloudsql.googleapis.com/database/{cpu/utilization,disk/utilization,network/connections}`,
+  `compute.googleapis.com/instance/cpu/utilization`,
+  `dataproc.googleapis.com/cluster/hdfs/storage_utilization`,
+  `aiplatform.googleapis.com/prediction/online/{cpu/utilization,accelerator/duty_cycle}`).
+- `linear_trend(xs, ys)` (OLS slope/hr, intercept, `r_squared`),
+  `ewma_and_zscore(ys, alpha=0.35)` (fit strictly over prior window `ys[:-1]`),
+  `is_accelerating(xs, ys)` (second-half positive slope `> 1.25x` first half),
+  `forecast_series(series, horizon_hours=24.0)`, and `evaluate_series()`.
+- Classify series into `critical_imminent`, `warning_trending`, `watch`, or
+  `healthy` with composite `risk_score` (`0`–`100`) and `confidence`
+  (`0.35`–`0.95`).
+- `MetricSeriesProvider` protocol: `InMemoryMetricSeriesProvider` (6 sample
+  trajectories spanning all 5 services: 2 `critical_imminent`, 3
+  `warning_trending`, and 1 flat `healthy` VM control) and
+  `GcpCloudMonitoringSeriesProvider` (`google-cloud-monitoring>=2.32.0`,
+  `MetricServiceClient().list_time_series` with `300s` `ALIGN_MEAN`, reversing
+  reverse-chronological points to ascending order).
 
-### 6. `gke_day2_platform/agents.py`
-Keep the hierarchical multi-agent graph (every `LlmAgent` attaches
-`policy_gate.before_tool_callback`):
-- `day2_orchestrator` (`LlmAgent`, `flash_model`, tools:
-  `list_project_essential_contacts`, `publish_admin_report`) ->
+### 7. `gke_day2_platform/guardrails.py` & `gke_day2_platform/store.py`
+- `PolicyGate` (`guardrails.py`): `MAX_BLAST_RADIUS_RATIO = 0.20`,
+  `MIN_AUTO_EXECUTION_CONFIDENCE = 0.85`, immutable `ACTION_MIN_LEVEL` (unknown
+  actions default to `L3_BOUNDED`), immutable `_MUTATING_TOOL_MIN_LEVEL`
+  (`propose_gitops_pull_request: L1_PR_COPILOT`,
+  `execute_assisted_restart: L2_ASSISTED`,
+  `propose_canary_patch_plan: L3_BOUNDED`), task-scoped
+  `override_execution_mode(mode)` using `contextvars.ContextVar`,
+  `evaluate_action` (`AUTONOMY_INSUFFICIENT`, `BLAST_RADIUS_EXCEEDED`,
+  `DRY_RUN_REQUIRED`, `TIER0_HUMAN_APPROVAL_REQUIRED`), `decide_disposition`
+  (downgrading blocked, low-confidence, or unapproved `tier-0` items under
+  `automatic` to `notification_only`), `record_audit` logging `Day2Audit` with
+  `sorted(args.keys())` only, and ADK `before_tool_callback`.
+- `PlatformStateStore` protocol and newest-first `InMemoryStateStore`
+  (`store.py`) seeded with example `admin`, `operator`, and `viewer` users,
+  plus `new_id`, `utc_now_iso`, and `serialize_dataclass`.
+
+### 8. `gke_day2_platform/gke_tools.py` & `gke_day2_platform/agents.py`
+- `GkeDay2Toolset` (`gke_tools.py`): inject `ClusterDataSource`, `PolicyGate`,
+  `AdminNotifier`, `EssentialContactsResolver`, `CloudResourceDataSource`,
+  `ProjectScopeResolver`, `SecurityScanner`, `security_mode`,
+  `MetricSeriesProvider`, `telemetry_mode`, and `default_project_id`. Expose
+  22 public methods covering scope/inventory, drift, SRE metrics/logs/rollouts,
+  `evaluate_scope_finops`, `analyze_finops_rightsizing`, `run_smoke_detector`,
+  `evaluate_scope_security`, `prioritize_reachable_cves`,
+  `list_project_essential_contacts`, `validate_change_against_policy`,
+  `propose_gitops_pull_request` (forwarding `human_approved`, recording
+  `status="pr_proposed"` in `proposed_prs`), `propose_canary_patch_plan`
+  (recording `status="canary_plan_recorded"` in `scheduled_patches`),
+  `publish_admin_report` (`simulated_dry_run` | `sent` | `no_contacts_found`),
+  and `dispatch_recommendation` (always routing `publish_admin_report` and
+  unimplemented executors such as `assisted_scale` and
+  `cleanup_unattached_resource` cleanly to `notification_only`).
+- `build_day2_platform_agent()` (`agents.py`): attach `before_tool_callback` to
+  every `LlmAgent`. `day2_orchestrator` (`Flash`) delegates to:
   1. `sre_triage_pipeline` (`SequentialAgent`: `ParallelAgent` of Flash metrics,
-     logs, and rollout readers -> Pro root-cause synthesizer)
-  2. `drift_iac_loop` (`LoopAgent`, `max_iterations=3`: Pro patch generator ->
-     Flash policy validator with `exit_loop`)
-  3. `finops_pipeline` (`SequentialAgent`: Flash analyzer -> Flash proposer
-     passing `BILLING,TECHNICAL`)
-  4. `secops_cve_agent` (`LlmAgent`, `pro_model`, passing `SECURITY,TECHNICAL`)
+     logs, and rollouts readers -> `Pro` root-cause synthesizer)
+  2. `smoke_detector_agent` (`Pro`, calling `run_smoke_detector` and passing
+     `TECHNICAL_INCIDENTS,TECHNICAL`)
+  3. `drift_iac_loop` (`LoopAgent`, `max_iterations=3`: `Pro` patch generator ->
+     `Flash` policy validator with `exit_loop`)
+  4. `finops_pipeline` (`SequentialAgent`: `Flash` FinOps Foundation analyzer ->
+     `Flash` proposer passing `BILLING,TECHNICAL`)
+  5. `secops_cve_agent` (`Pro`, attaching `propose_canary_patch_plan` and
+     passing `SECURITY,TECHNICAL`)
 
-### 7. `gke_day2_platform/server.py` & `gke_day2_platform/web/`
-- CLI flags: `--mode` (`cli` | `server`), `--autonomy_level` (`L0`–`L3`, default
-  `L0`), `--execution_mode` (`dry_run` | `notification_only` | `automatic`,
-  default `notification_only`), `--cluster_mode` (`memory` | `gke`),
-  `--contacts_mode` (`memory` | `gcp`, default `memory`), `--default_project_id`
-  (falls back to `GOOGLE_CLOUD_PROJECT`), `--dev_user_email` (default `""`;
-  fail closed with HTTP 401 when identity header is absent), `--prompt`, `--port`.
-- Fail-closed RBAC helper reading `X-Goog-Authenticated-User-Email` (stripping
-  optional `accounts.google.com:` IAP prefix; allow `--dev_user_email` strictly
-  for local development), enforcing active status, role (`viewer` / `operator` /
-  `admin`), and `assigned_projects` scope for non-admins.
-- Serve static UI from `gke_day2_platform/web/` via explicit `FileResponse`
-  routes (`GET /`, `/static/styles.css`, `/static/app.js`).
-- REST API endpoints:
-  - `GET /healthz`, `GET /v1/me`
-  - `GET /v1/settings`, `PATCH /v1/settings` (`admin`)
-  - `GET /v1/projects`
-  - `GET /v1/projects/{project_id}/contacts` (`all`),
-    `POST /v1/projects/{project_id}/contacts` (`admin`),
-    `DELETE /v1/projects/{project_id}/contacts/{email}` (`admin`)
-  - `GET /v1/processes`, `POST /v1/processes` (`operator+`, supports
-    `full_audit`, `sre_triage`, `drift_check`, `finops`, `secops`),
-    `POST /v1/processes/{run_id}/cancel` (`operator+`)
-  - `GET /v1/reports` (`project_id`, `disposition`, `q` filters),
-    `GET /v1/reports/{report_id}`,
-    `GET /v1/reports/{report_id}/export?format=md|json`,
-    `POST /v1/reports/{report_id}/resend` (`operator+`, HTTP 409 in `dry_run`)
-  - `GET /v1/results`, `GET /v1/audit`
-  - `GET /v1/remediations`,
-    `POST /v1/remediations/{id}/approve` (`operator+`),
-    `POST /v1/remediations/{id}/execute` (`operator+`, accepts `{"dry_run": bool}`,
-    HTTP 409 for live execution when platform mode is `dry_run`),
-    `POST /v1/remediations/{id}/reject` (`operator+`, requires `reason`)
-  - `GET /v1/users`, `POST /v1/users`, `PATCH /v1/users/{id}`,
-    `DELETE /v1/users/{id}` (`admin`; block self-deletion with HTTP 409)
-  - `POST /v1/day2/run` (`operator+`, validates `execution_mode` enum via
-    Pydantic with HTTP 422 on invalid values and wraps execution in
-    `gate.override_execution_mode(...)`).
-- Web console (`index.html`, `styles.css`, `app.js`):
-  - Zero external CDN assets; construct all dynamic UI rows with safe DOM APIs
-    (`document.createElement` / `textContent`, never `innerHTML` with API data).
-  - Five tabs: **Overview & Setup** (KPI cards + 3-mode radio setup form),
-    **Processes** (manual workflow launcher + history & cancel action),
-    **Reports & Results** (filterable Essential Contacts report table, detail
-    viewer with patch YAML, Markdown/JSON download, resend button, findings
-    table, and `Day2Audit` table), **Remediations** (Approve, Dry Run preview,
-    Execute, Reject controls), and **Users & Essential Contacts** (per-project
-    contact lookup + manual override form, plus admin user CRUD table).
-  - Hide controls that exceed the signed-in user's RBAC role.
+### 9. `gke_day2_platform/server.py` & `gke_day2_platform/web/`
+- CLI flags: `--mode` (`cli` | `server`), `--autonomy_level` (`L0`–`L3`),
+  `--execution_mode` (`dry_run` | `notification_only` | `automatic`),
+  `--scope_type` (`single_project` | `multi_project` | `organization`),
+  `--target_project_ids`, `--organization_id`, `--resource_types`,
+  `--cluster_mode` (`memory` | `gke`), `--inventory_mode` (`memory` | `gcp`),
+  `--contacts_mode` (`memory` | `gcp`), `--security_mode` (`memory` |
+  `baseline` | `gcp`), `--telemetry_mode` (`memory` | `gcp`),
+  `--default_project_id` (fallback `GOOGLE_CLOUD_PROJECT`), `--dev_user_email`
+  (default `""`; fail closed with HTTP 401), `--prompt`, `--port` (default
+  `$PORT` or `8080`). Forward all backend mode flags in both `server` and `cli`
+  execution branches.
+- Fail-closed RBAC reading `X-Goog-Authenticated-User-Email` (stripping
+  `accounts.google.com:`), checking active user status, role (`viewer` /
+  `operator` / `admin`), and non-admin `assigned_projects`.
+- REST endpoints: `GET /`, `/static/styles.css`, `/static/app.js`,
+  `GET /healthz`, `GET /v1/me`, `GET/PATCH /v1/settings`,
+  `GET /v1/scope/preview`, `GET /v1/projects`, `GET /v1/resources`,
+  `GET /v1/security/summary`, `GET /v1/finops/summary`,
+  `GET /v1/smoke-detector/forecast`,
+  `GET/POST /v1/projects/{project_id}/contacts`,
+  `DELETE /v1/projects/{project_id}/contacts/{email}`,
+  `GET/POST /v1/processes` (`full_audit`, `sre_triage`, `smoke_detector`,
+  `drift_check`, `finops`, `secops`, optional `horizon_hours`),
+  `POST /v1/processes/{run_id}/cancel`, `GET /v1/reports`,
+  `GET /v1/reports/{id}`, `GET /v1/reports/{id}/export?format=md|json`,
+  `POST /v1/reports/{id}/resend` (HTTP 409 in `dry_run`), `GET /v1/results`,
+  `GET /v1/audit`, `GET /v1/remediations`,
+  `POST /v1/remediations/{id}/{approve,execute,reject}` (HTTP 409 for live
+  execute while global mode is `dry_run`), `GET/POST /v1/users`,
+  `PATCH/DELETE /v1/users/{id}` (HTTP 409 on self-delete), `POST /v1/day2/run`.
+- Zero-CDN 7-tab static console using safe DOM APIs (`createElement`,
+  `textContent`, and `createElementNS` for inline SVG sparklines—never
+  `innerHTML` with API data): **Overview & Setup**, **Processes** (with target
+  project preview), **FinOps (Foundation)** (reference cost/savings KPIs,
+  allocation compliance %, capability chips, service filter, Run & Dispatch),
+  **Smoke Detector** (imminent/warning/watch/monitored KPIs, horizon selector,
+  include-healthy toggle, inline SVG sparklines, Run & Dispatch Alerts),
+  **Reports & Results** (including `posture` and `smoke_detector` filters and
+  recommendation detail), **Remediations** (summary + recommendation and manual
+  controls), and **Users & Essential Contacts**.
 
-### 8. `policies/day2_guardrails.rego`, `terraform/`, `pipelines/`, CI & Tests
-- Rego (`package day2.guardrails`): `default allow = false`,
-  `default disposition = "NOTIFICATION_ONLY"`, `action_min_level` map mirroring
-  `guardrails.py` (unknown actions -> `3`), `disposition := "DRY_RUN"` for
-  `dry_run`, `disposition := "EXECUTE"` only under `automatic` when allowed,
-  `confidence >= 0.85`, and Tier-0 is approved; scope dry-run `deny` strictly to
-  mutating actions.
-- Terraform: include `roles/essentialcontacts.viewer` on `day2-adk-observer`
-  (comment that folder/org binding is required for multi-project or inherited
-  contacts), validate `execution_mode` against
-  `["dry_run", "notification_only", "automatic"]` (default `notification_only`),
-  add `contacts_mode` (`memory` | `gcp`, default `gcp`), pass `--contacts_mode`
-  and `--default_project_id` to Cloud Run v2, and pin the daily Cloud Scheduler
-  job payload to `"execution_mode": "notification_only"`.
-- Pipelines & CI: update defaults to `notification_only` / `gcp`, use a
-  configurable `_IMAGE_TAG` substitution in Cloud Build deploy, and run
-  `pytest -v tests/` (installing `requirements.txt pytest httpx`), `opa check`,
-  and `terraform fmt -check` / `terraform validate` in GitHub Actions.
-- Unit tests (`tests/guardrails_test.py`, `tests/agents_and_tools_test.py`):
-  cover `evaluate_action`, all 3 modes in `decide_disposition`,
-  `before_tool_callback`, `override_execution_mode`, per-project Essential
-  Contacts category/validity filtering, `dry_run` notification suppression,
-  ADK agent wiring, and FastAPI `TestClient` end-to-end flows for RBAC
-  (`401`/`403` + project scoping), settings updates, contact overrides, process
-  runs, report viewing/export, manual remediation approval/execution, and user
-  CRUD.
-
-- Scope & service controls: add `--scope_type`, `--target_project_ids`,
-  `--organization_id`, `--resource_types`, and `--inventory_mode`
-  (`memory` | `gcp`), `GET /v1/scope/preview`, `GET /v1/resources`, optional
-  `resource_type` filters on `/v1/reports`, `/v1/results`, and
-  `/v1/remediations`, and default `--port` from `$PORT` (fallback `8080`). Add
-  `single_project` / `multi_project` / `organization` selectors, a live
-  project-preview button, checkboxes for all 5 services, and service columns/
-  filters to the Web UI.
-- Terraform & pipelines: include `roles/cloudsql.viewer`, `roles/compute.viewer`,
-  `roles/dataproc.viewer`, `roles/aiplatform.viewer`, and
-  `roles/cloudasset.viewer`, conditional project IAM bindings for extra
-  `target_project_ids` in `multi_project` mode, and conditional
-  `google_organization_iam_member` bindings (including
-  `roles/resourcemanager.organizationViewer`) in `organization` mode; set
-  `GOOGLE_GENAI_USE_VERTEXAI = "true"`; parameterize `cluster_mode` and
-  `inventory_mode`. Split initial build/push (`cloudbuild-build.yaml`) from
-  Cloud Run redeploys (`cloudbuild-deploy.yaml`, using `--args=^##^...` so
-  comma-separated values stay intact, `--service-account`, and
-  `options.logging: CLOUD_LOGGING_ONLY`), include `.gcloudignore` and
-  `.dockerignore`, and validate `supported_resource_types` in Rego.
-- Tests: cover `single_project`, `multi_project`, and recursive `organization`
-  resolution, all 5 services across FinOps, security, and drift checks,
-  `/v1/scope/preview`, and per-project Essential Contacts isolation during an
-  org-wide `full_audit`.
+### 10. Policy, Terraform, Pipelines, CI, Tests & Docs
+- `policies/day2_guardrails.rego`: OPA v1 (`:=` defaults, `if`/`contains`),
+  validating `supported_resource_types`, per-action `action_min_level`,
+  blast-radius cap `0.20`, confidence `0.85`, GKE resource limits, Tier-0
+  approval lock, and `DRY_RUN` / `NOTIFICATION_ONLY` / `EXECUTE` dispositions.
+- `terraform/`: bind read-only viewer roles (`container`, `cloudsql`, `compute`,
+  `dataproc`, `aiplatform`, `cloudasset`, `monitoring`, `logging`,
+  `essentialcontacts`, `securitycenter.findingsViewer`,
+  `containeranalysis.occurrences.viewer`) on `day2-adk-observer` for the host
+  project, conditionally for extra `target_project_ids` (`multi_project`), and
+  conditionally at the org root plus `roles/resourcemanager.organizationViewer`
+  (`organization`). Set `GOOGLE_GENAI_USE_VERTEXAI = "true"`, validate and pass
+  `scope_type`, `target_project_ids`, `organization_id`, `resource_types`,
+  `autonomy_level`, `execution_mode`, `cluster_mode`, `inventory_mode`,
+  `contacts_mode`, `security_mode`, and `telemetry_mode` to Cloud Run v2, and
+  pin the daily Cloud Scheduler audit payload to `execution_mode = "notification_only"`.
+- `pipelines/` & CI: slim Python 3.12 `Dockerfile` copying all of
+  `gke_day2_platform/`; split `cloudbuild-build.yaml` (initial build/push before
+  full `terraform apply`) from `cloudbuild-deploy.yaml` (subsequent redeploys
+  using `--args=^##^...`, `--service-account`, `--no-allow-unauthenticated`,
+  `--update-env-vars`, and `options.logging: CLOUD_LOGGING_ONLY`), plus
+  `cloudbuild-day2-audit.yaml`, `.gcloudignore`, `.dockerignore`, `.gitignore`,
+  and `.github/workflows/day2-ci.yml` (`pytest`, `opa check`, `terraform fmt` /
+  `validate`).
+- `tests/`: cover `PolicyGate` actions, 3-mode disposition, per-tool
+  `before_tool_callback` (`L1` PR and `L3` canary plan), `ContextVar` scoping,
+  Essential Contacts filtering, 3-mode security dispatch (including approved
+  `tier-0` PR, `L3` canary plan, and unfixable CVE routing), all 5 FinOps
+  Foundation service evaluators (including idle GCE VM, underutilized GPU, and
+  capped savings), Smoke Detector trend/spike/healthy forecasting, 5-branch ADK
+  wiring, org-wide contact isolation, RBAC (`401`/`403`), and FastAPI endpoints.
+- Docs: include `README.md`, `PROMPT.md`, `SPEC.md`, `DEPLOYMENT_GUIDE.md`, and
+  `MODULES_GUIDE.md` explaining the solution's purpose and every file/module.
 
 ### Verification Before Finishing
 1. Run `pytest -v tests/`.
 2. Run `opa check policies/day2_guardrails.rego`.
 3. Run `terraform -chdir=terraform fmt -check && terraform -chdir=terraform init -backend=false && terraform -chdir=terraform validate`.
-4. List remaining production hardening items clearly (IAP cryptographic JWT
-   verification, persistent Cloud SQL/Firestore `StateStore`, Pub/Sub/email fan-out
-   delivery worker for Essential Contacts reports, Cloud Monitoring metrics/P95,
-   CVE scanner feed, GitOps PR provider API, and Cloud Run-to-GKE API auth).
+4. List remaining production hardening items honestly (IAP/OIDC cryptographic JWT
+   verification, persistent Cloud SQL/Firestore `PlatformStateStore`, Pub/Sub +
+   email fan-out delivery worker, Cloud Billing BigQuery FOCUS export actuals
+   replacing `reference_list_estimate_usd`, live point-in-time P95 snapshot
+   metrics, external Git PR / Cloud Deploy / OS Patch / scaler executors
+   replacing in-memory ledgers, Pub/Sub push decoder endpoint, and Cloud
+   Run-to-GKE ADC auth).
 ```

@@ -258,6 +258,39 @@ class PolicyGateTest(parameterized.TestCase):
     self.assertFalse(gate.audit_log[0].allowed)
     self.assertIn('Day2Audit', '\n'.join(logs.output))
 
+  @parameterized.parameters(
+      (models.AutonomyLevel.L2_ASSISTED, models.ExecutionMode.AUTOMATIC, True),
+      (models.AutonomyLevel.L3_BOUNDED, models.ExecutionMode.DRY_RUN, True),
+      (
+          models.AutonomyLevel.L3_BOUNDED,
+          models.ExecutionMode.NOTIFICATION_ONLY,
+          True,
+      ),
+      (models.AutonomyLevel.L3_BOUNDED, models.ExecutionMode.AUTOMATIC, False),
+  )
+  def test_before_tool_callback_enforces_l3_for_canary_patch_plan(
+      self,
+      level: models.AutonomyLevel,
+      mode: models.ExecutionMode,
+      expect_blocked: bool,
+  ):
+    gate = guardrails.PolicyGate(configured_level=level, execution_mode=mode)
+    fake_tool = mock.create_autospec(base_tool.BaseTool, instance=True)
+    fake_tool.name = 'propose_canary_patch_plan'
+    fake_ctx = mock.create_autospec(tool_context.ToolContext, instance=True)
+    fake_ctx.agent_name = 'secops_cve_agent'
+
+    result = gate.before_tool_callback(
+        fake_tool, {'finding_id': 'CVE-2026-4305'}, fake_ctx
+    )
+    if expect_blocked:
+      self.assertIsNotNone(result)
+      self.assertEqual(result['status'], 'blocked')
+      self.assertFalse(gate.audit_log[0].allowed)
+    else:
+      self.assertIsNone(result)
+      self.assertTrue(gate.audit_log[0].allowed)
+
   def test_override_execution_mode_is_scoped_and_restored(self):
     gate = guardrails.PolicyGate(
         configured_level=models.AutonomyLevel.L1_PR_COPILOT,
