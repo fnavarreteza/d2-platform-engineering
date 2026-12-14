@@ -9,11 +9,13 @@ from fastapi import testclient
 from google.adk import agents as adk_agents
 
 from gke_day2_platform import agents as day2_agents
+from gke_day2_platform import cloud_resources
 from gke_day2_platform import contacts
 from gke_day2_platform import finops
 from gke_day2_platform import gke_tools
 from gke_day2_platform import guardrails
 from gke_day2_platform import models
+from gke_day2_platform import security
 from gke_day2_platform import server
 from gke_day2_platform import smoke_detector
 
@@ -324,7 +326,7 @@ class GkeDay2PlatformTest(absltest.TestCase):
     )
     self.assertCountEqual(
         {r['resource_type'] for r in finops['recommendations']},
-        ['gke', 'cloud_sql', 'gce', 'dataproc', 'vertex_ai'],
+        ['gke', 'cloud_run', 'cloud_sql', 'gce', 'dataproc', 'vertex_ai'],
     )
 
     security = self.l0_tools.evaluate_scope_security(
@@ -333,7 +335,7 @@ class GkeDay2PlatformTest(absltest.TestCase):
     )
     self.assertCountEqual(
         {f['resource_type'] for f in security['findings']},
-        ['gke', 'cloud_sql', 'gce', 'dataproc', 'vertex_ai'],
+        ['gke', 'cloud_run', 'cloud_sql', 'gce', 'dataproc', 'vertex_ai'],
     )
 
     sql_drift = self.l0_tools.detect_resource_drift(
@@ -648,7 +650,7 @@ class GkeDay2PlatformTest(absltest.TestCase):
     )
     self.assertCountEqual(
         report['by_service'].keys(),
-        ['gke', 'cloud_sql', 'gce', 'dataproc', 'vertex_ai'],
+        ['gke', 'cloud_run', 'cloud_sql', 'gce', 'dataproc', 'vertex_ai'],
     )
     self.assertContainsSubset(
         {
@@ -713,15 +715,18 @@ class GkeDay2PlatformTest(absltest.TestCase):
         horizon_hours=24.0,
     )
     self.assertEqual(report['telemetry_mode'], 'memory')
-    self.assertEqual(report['monitored_series_count'], 6)
+    self.assertEqual(report['monitored_series_count'], 7)
     self.assertEqual(report['imminent_count'], 2)
-    self.assertEqual(report['warning_count'], 3)
+    self.assertEqual(report['warning_count'], 4)
     by_resource = {f['resource_name']: f for f in report['forecasts']}
     self.assertNotIn('legacy-batch-vm-01', by_resource)
     self.assertEqual(by_resource['checkout-api']['status'], 'critical_imminent')
     self.assertLess(by_resource['checkout-api']['time_to_breach_hours'], 4.0)
     self.assertEqual(
         by_resource['orders-pg-primary']['status'], 'warning_trending'
+    )
+    self.assertEqual(
+        by_resource['billing-webhook-svc']['status'], 'warning_trending'
     )
     self.assertEqual(
         by_resource['fraud-scoring-endpoint']['status'], 'critical_imminent'
@@ -735,7 +740,7 @@ class GkeDay2PlatformTest(absltest.TestCase):
         organization_id=models.DEFAULT_ORGANIZATION_ID,
         include_healthy=True,
     )
-    self.assertEqual(with_healthy['forecast_count'], 6)
+    self.assertEqual(with_healthy['forecast_count'], 7)
 
     flat = models.MetricSeries(
         project_id='example-platform-pilot',
@@ -821,6 +826,111 @@ class GkeDay2PlatformTest(absltest.TestCase):
         params={'run_id': notify_run.json()['run_id'], 'category': 'smoke_detector'},
     ).json()['results']
     self.assertLen(results, 2)
+
+  def test_folder_scope_cloud_run_and_cai_gke_discovery_without_cluster_config(
+      self,
+  ):
+    folder = self.l0_tools.resolve_scope_projects(
+        scope_type='folder',
+        folder_id=f'folders/{models.DEFAULT_FOLDER_ID}',
+    )
+    self.assertEqual(folder['folder_id'], models.DEFAULT_FOLDER_ID)
+    self.assertEqual(
+        folder['project_ids'],
+        ('example-platform-pilot', 'example-payments-prod'),
+    )
+
+    run_snaps = self.l0_tools.get_unified_resources(
+        project_id='example-platform-pilot',
+        resource_types=(models.ResourceType.CLOUD_RUN,),
+    )
+    self.assertLen(run_snaps, 1)
+    finops_rules = {a.rule_id for a in finops.cloud_run.evaluate(run_snaps[0])}
+    self.assertContainsSubset(
+        {'FINOPS-RUN-001', 'FINOPS-RUN-002', 'FINOPS-RUN-003', 'FINOPS-RUN-ALLOC'},
+        finops_rules,
+    )
+    posture_ids = {
+        f['finding_id'] for f in security.evaluate_posture_baselines(run_snaps)
+    }
+    self.assertContainsSubset(
+        {'POSTURE-RUN-001', 'POSTURE-RUN-002', 'POSTURE-RUN-003'},
+        posture_ids,
+    )
+
+    # Verify GKE clusters are discovered automatically from Cloud Asset
+    # Inventory without needing any pre-configured GKE cluster or kubeconfig.
+    class _FakeCaiGkeSource(cloud_resources.GcpCloudAssetDataSource):
+
+      def get_resources(
+          self,
+          project_id: str,
+          resource_types: tuple[models.ResourceType, ...] = (
+              models.ALL_RESOURCE_TYPES
+          ),
+          location: str = '',
+      ) -> tuple[models.CloudResourceSnapshot, ...]:
+        del location
+        if models.ResourceType.GKE not in resource_types:
+          return ()
+        return (
+            models.CloudResourceSnapshot(
+                project_id=project_id,
+                resource_type=models.ResourceType.GKE,
+                location='us-central1',
+                name='discovered-gke-cluster',
+                tier=models.ServiceTier.TIER_1,
+                state='RUNNING',
+                version='1.30.4-gke.1000',
+                capacity_units=1,
+                ready_units=1,
+                cpu_provisioned_millicores=0,
+                cpu_p95_millicores=0,
+                memory_provisioned_mib=0,
+                memory_p95_mib=0,
+            ),
+        )
+
+    cai_toolset = gke_tools.GkeDay2Toolset(
+        data_source=self.data_source,
+        policy_gate=self.l0_gate,
+        resource_data_source=_FakeCaiGkeSource(),
+    )
+    discovered = cai_toolset.get_unified_resources(
+        project_id='example-platform-pilot',
+        resource_types=(models.ResourceType.GKE,),
+    )
+    self.assertEqual([s.name for s in discovered], ['discovered-gke-cluster'])
+
+    api = server.build_fastapi_app(
+        autonomy_level=models.AutonomyLevel.L0_OBSERVER,
+        execution_mode=models.ExecutionMode.NOTIFICATION_ONLY,
+    )
+    client = testclient.TestClient(api)
+    preview = client.get(
+        '/v1/scope/preview',
+        headers=_ADMIN_HEADERS,
+        params={
+            'scope_type': 'folder',
+            'folder_id': models.DEFAULT_FOLDER_ID,
+        },
+    )
+    self.assertEqual(preview.status_code, 200)
+    self.assertEqual(preview.json()['project_count'], 2)
+
+    proc = client.post(
+        '/v1/processes',
+        headers=_ADMIN_HEADERS,
+        json={
+            'scope_type': 'folder',
+            'folder_id': models.DEFAULT_FOLDER_ID,
+            'resource_types': ['cloud_run'],
+            'workflow': 'full_audit',
+        },
+    )
+    self.assertEqual(proc.status_code, 201)
+    self.assertEqual(proc.json()['folder_id'], models.DEFAULT_FOLDER_ID)
+    self.assertNotEmpty(proc.json()['report_ids'])
 
 
 if __name__ == '__main__':

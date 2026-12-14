@@ -1,4 +1,4 @@
-# Solution & Modules Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.5.0`)
+# Solution & Modules Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.6.0`)
 
 This document explains **why** the platform exists, **how** its layers fit together, and the exact **purpose, inputs, outputs, GCP integrations, and extension seams** of every module and file in the repository.
 
@@ -10,8 +10,8 @@ Day-1 automation (Terraform, IaC modules, and CI/CD pipelines) creates cloud inf
 
 This solution overlays a **brownfield-first, non-invasive agentic control plane** onto existing Google Cloud environments—without rewriting applications or replacing Day-1 pipelines. It provides:
 
-1. **Multi-Scope Coverage:** Evaluates a single GCP project (`single_project`), an explicit list of projects (`multi_project`), or an entire GCP organization (`organization`) including projects nested inside folders.
-2. **Five Covered GCP Services:** Applies unified operational, FinOps, security, and forecasting checks across **GKE** (`gke`), **Cloud SQL** (`cloud_sql`), **Compute Engine** (`gce`), **Cloud Dataproc** (`dataproc`), and **Vertex AI Endpoints** (`vertex_ai`).
+1. **Multi-Scope Coverage:** Evaluates a single GCP project (`single_project`), an explicit list of projects (`multi_project`), a GCP folder (`folder`), or an entire GCP organization (`organization`) including projects nested inside sub-folders.
+2. **Six Covered GCP Services (Auto-Discovered — No GKE Cluster Required at Deploy Time):** Applies unified operational, FinOps, security, and forecasting checks across **GKE** (`gke`), **Cloud Run** (`cloud_run`), **Cloud SQL** (`cloud_sql`), **Compute Engine** (`gce`), **Cloud Dataproc** (`dataproc`), and **Vertex AI Endpoints** (`vertex_ai`). Under `inventory_mode = "gcp"`, Cloud Asset Inventory v1 discovers all six resource types automatically across the selected scope without asking for any GKE cluster name during installation.
 3. **Per-Service FinOps Foundation Assessments:** Evaluates each service through its own dedicated Python module aligned to the FinOps Foundation Framework (`Allocation`, `Workload Optimization`, `Rate Optimization`, `Architecting & Workload Placement`, and `Sustainability`).
 4. **Predictive Issue Forecasting ("Smoke Detector"):** Analyzes chronological metric trends, abrupt EWMA anomalies, and slope acceleration to predict emerging exhaustion or latency SLO breaches before static pages trigger.
 5. **CVE & Security Posture Analysis:** Combines 9 deterministic asset baseline checks with optional live Security Command Center v1 and Artifact Analysis scans, ranking findings with exploit-aware scoring and pairing each with actionable remediation text and YAML patch templates.
@@ -67,14 +67,14 @@ Each external GCP dependency is isolated behind a Python `Protocol` so teams can
 | Flag / Terraform Variable | Values | Default | Controlled Module | Live GCP API & IAM Role |
 | :--- | :--- | :--- | :--- | :--- |
 | `--cluster_mode` | `memory`, `gke` | `memory` | `gke_tools.py` | Kubernetes API (`roles/container.viewer`) |
-| `--inventory_mode` | `memory`, `gcp` | `memory` | `cloud_resources.py` | Cloud Asset Inventory v1 (`roles/cloudasset.viewer` + per-service viewers; `roles/resourcemanager.organizationViewer` for org scope) |
+| `--inventory_mode` | `memory`, `gcp` | `memory` | `cloud_resources.py` | Cloud Asset Inventory v1 (`roles/cloudasset.viewer` + per-service viewers including `roles/container.viewer` and `roles/run.viewer`; `roles/resourcemanager.folderViewer` for folder scope; `roles/resourcemanager.organizationViewer` for org scope) |
 | `--contacts_mode` | `memory`, `gcp` | `memory` *(TF: `gcp`)* | `contacts.py` | Essential Contacts API v1 (`roles/essentialcontacts.viewer`) |
 | `--security_mode` | `memory`, `baseline`, `gcp` | `memory` | `security.py` | Security Command Center v1 (`roles/securitycenter.findingsViewer`) & Artifact Analysis (`roles/containeranalysis.occurrences.viewer`) |
 | `--telemetry_mode` | `memory`, `gcp` | `memory` | `smoke_detector.py` | Cloud Monitoring v3 (`roles/monitoring.viewer`) |
 
 ---
 
-## 3. Master File Catalog (42 Repository Files)
+## 3. Master File Catalog (43 Repository Files)
 
 | Path | Layer | Role / Purpose |
 | :--- | :--- | :--- |
@@ -86,11 +86,12 @@ Each external GCP dependency is isolated behind a Python `Protocol` so teams can
 | `gke_day2_platform/finops/__init__.py` | FinOps package | Registry (`EVALUATORS_BY_RESOURCE`) dispatching each snapshot to its dedicated service evaluator and re-exporting shared helpers. |
 | `gke_day2_platform/finops/common.py` | FinOps shared | Canonical FinOps Foundation domain/capability constants, `1.25x` P95 rightsizing math, reference USD cost estimators, double-count savings cap, and shared builders (allocation, rightsizing, CUD, Spot). |
 | `gke_day2_platform/finops/gke.py` | FinOps service | GKE Deployment evaluator (requests rightsizing, HPA `minReplicas`, CUD, Spot node pool, allocation labels). |
+| `gke_day2_platform/finops/cloud_run.py` | FinOps service | Cloud Run evaluator (container vCPU/memory rightsizing, warm `min_instances` reduction, request-based `cpu_idle` billing, CUD, allocation labels). |
 | `gke_day2_platform/finops/cloud_sql.py` | FinOps service | Cloud SQL evaluator (tier rightsizing, CUD, non-prod off-hours stop / `ZONAL`, public IPv4 cost removal, allocation labels). |
 | `gke_day2_platform/finops/gce.py` | FinOps service | Compute Engine evaluator (idle VM reclamation, VM rightsizing, legacy family modernization, CUD, Spot VM, allocation labels). |
 | `gke_day2_platform/finops/dataproc.py` | FinOps service | Cloud Dataproc evaluator (worker rightsizing, ephemeral `idle_delete_ttl` / Serverless, YARN autoscaling, Spot secondary workers, allocation labels). |
 | `gke_day2_platform/finops/vertex_ai.py` | FinOps service | Vertex AI Endpoint evaluator (machine rightsizing, `minReplicaCount` / Batch Prediction, GPU accelerator duty cycle, legacy CPU shape, CUD, allocation labels). |
-| `gke_day2_platform/security.py` | SecOps engine | 9 deterministic posture baseline rules, exploit-aware priority scoring, recommendation & YAML patch builder, plus read-only SCC v1 and Artifact Analysis connectors. |
+| `gke_day2_platform/security.py` | SecOps engine | 12 deterministic posture baseline rules (across all 6 services), exploit-aware priority scoring, recommendation & YAML patch builder, plus read-only SCC v1 and Artifact Analysis connectors. |
 | `gke_day2_platform/smoke_detector.py` | Forecasting engine | Pure-Python OLS trend time-to-breach, prior-window EWMA z-score, and acceleration forecasting plus Cloud Monitoring v3 `ListTimeSeries` reader. |
 | `gke_day2_platform/guardrails.py` | Governance | `PolicyGate` enforcing `L0`–`L3` levels, blast-radius cap, dry-run lock, `tier-0` approval, task-scoped `ContextVar` mode override, `Day2Audit` logging, and ADK `before_tool_callback`. |
 | `gke_day2_platform/gke_tools.py` | Tool layer | `GkeDay2Toolset` exposing 22 typed methods shared by ADK agents and FastAPI endpoints, plus `ClusterDataSource` and `AdminNotifier` protocols/implementations. |
@@ -100,7 +101,7 @@ Each external GCP dependency is isolated behind a Python `Protocol` so teams can
 | `gke_day2_platform/web/styles.css` | Web console | Minimal responsive styling for KPI cards, tables, mode/status badges, capability pill rows, and inline SVG sparklines. |
 | `gke_day2_platform/web/app.js` | Web console | Vanilla JS API client constructing all DOM nodes with `document.createElement` / `textContent` and `createElementNS` (never `innerHTML` for API data). |
 | `policies/day2_guardrails.rego` | Policy as Code | OPA v1 Rego policy mirroring `guardrails.py` (supported resource types, per-action autonomy tier, blast radius, Tier-0 lock, and 3-mode dispositions). |
-| `terraform/main.tf` | IaC | Provisions Artifact Registry, `day2-adk-observer` SA with conditional project/multi-project/org least-privilege IAM, Pub/Sub topics & push subscription, internal-only Cloud Run v2 runtime, `day2-adk-invoker` SA, and daily `notification_only` Cloud Scheduler job. |
+| `terraform/main.tf` | IaC | Provisions Artifact Registry, `day2-adk-observer` SA with conditional project/multi-project/folder/org least-privilege IAM (including `roles/run.viewer`), Pub/Sub topics & push subscription, internal-only Cloud Run v2 runtime (no GKE cluster variable required), `day2-adk-invoker` SA, and daily `notification_only` Cloud Scheduler job. |
 | `terraform/variables.tf` | IaC | Input variables and validation blocks (`scope_type`, `resource_types`, `autonomy_level`, `execution_mode`, `cluster_mode`, `inventory_mode`, `contacts_mode`, `security_mode`, `telemetry_mode`, etc.). |
 | `terraform/outputs.tf` | IaC | Exports `runtime_url`, `observer_service_account`, `events_topic`, and `admin_reports_topic`. |
 | `terraform/terraform.tfvars.example` | IaC example | Starting variable file configured for a safe `single_project` + `L0` + `dry_run` + `memory` first deploy. |
@@ -121,7 +122,7 @@ Each external GCP dependency is isolated behind a Python `Protocol` so teams can
 | `DEPLOYMENT_GUIDE.md` | Documentation | Step-by-step bootstrap order, IAM setup, Terraform & Cloud Build commands, CLI flag reference, kill switch, troubleshooting, and teardown. |
 | `MODULES_GUIDE.md` | Documentation | This file—solution purpose, module-by-module guide, data flows, and extension seams. |
 
-*(In Google Drive, the root folder also stores `gke-day2-platform.tar.gz`, which bundles the 42 repository files above with exact filenames and dotfiles preserved.)*
+*(In Google Drive, the root folder also stores `gke-day2-platform.tar.gz`, which bundles the 43 repository files above with exact filenames and dotfiles preserved.)*
 
 ---
 
@@ -172,6 +173,7 @@ Each supported service has its own evaluator exporting `evaluate(snapshot, metri
 | :--- | :--- | :--- |
 | `finops/common.py` | Shared math & builders: `compute_rightsizing_totals()` (`1.25x` P95 headroom, `100m` CPU / `128Mi` RAM floors, `>= 15%` materiality threshold), `estimate_monthly_reference_cost_usd()`, `missing_allocation_labels()` (`cost-center`, `owner`, `env`), `build_allocation_assessment()`, `build_rightsizing_assessment()`, `build_cud_assessment()` (`>= 60%` steady P95 on `tier-0`/`tier-1`, emits `publish_admin_report` so commitments require human approval), `build_spot_assessment()` (`tier-2`/`non-prod`), `sort_assessments()`, and `summarize_assessments()` (caps combined per-resource savings at 100% of that resource's estimated monthly cost). | Shared foundation (`Understand Usage & Cost`, `Optimize Usage & Cost`) |
 | `finops/gke.py` | `FINOPS-GKE-001` container request rightsizing; `FINOPS-GKE-002` HPA `minReplicas` reduction when `capacity_units >= 4` and CPU P95 `< 35%`; `FINOPS-GKE-003` 1-yr GKE/Compute Flexible CUD; `FINOPS-GKE-004` Spot node selector; `FINOPS-GKE-ALLOC` labels. | `Workload Optimization`, `Rate Optimization`, `Allocation` |
+| `finops/cloud_run.py` | `FINOPS-RUN-001` container vCPU/memory rightsizing; `FINOPS-RUN-002` idle `min_instances >= 2` reduction when CPU P95 `< 35%`; `FINOPS-RUN-003` switch `cpu_always_allocated=true` to request-based `cpu_idle=true`; `FINOPS-RUN-004` 1-yr Cloud Run CUD; `FINOPS-RUN-ALLOC` labels. | `Workload Optimization`, `Architecting & Workload Placement`, `Rate Optimization`, `Allocation` |
 | `finops/cloud_sql.py` | `FINOPS-SQL-001` instance tier rightsizing; `FINOPS-SQL-002` Cloud SQL CUD review; `FINOPS-SQL-003` non-prod off-hours stop & `ZONAL` availability; `FINOPS-SQL-004` public IPv4 assignment charge removal; `FINOPS-SQL-ALLOC` labels. | `Workload Optimization`, `Rate Optimization`, `Architecting & Workload Placement`, `Allocation` |
 | `finops/gce.py` | `FINOPS-GCE-001` idle VM snapshot & stop when CPU P95 `< 10%` and RAM P95 `< 15%` (non-`tier-0`, `cleanup_unattached_resource`); `FINOPS-GCE-002` VM rightsizing; `FINOPS-GCE-003` previous-generation `n1-*`/`f1-*`/`g1-*` modernization; `FINOPS-GCE-004` Compute CUD; `FINOPS-GCE-005` Spot VM; `FINOPS-GCE-ALLOC` labels. | `Sustainability`, `Workload Optimization`, `Architecting & Workload Placement`, `Rate Optimization`, `Allocation` |
 | `finops/dataproc.py` | `FINOPS-DP-001` worker rightsizing; `FINOPS-DP-002` ephemeral `idle_delete_ttl` (`1800s`) or Dataproc Serverless migration; `FINOPS-DP-003` YARN autoscaling policy when `capacity_units >= 4`; `FINOPS-DP-004` Spot secondary workers; `FINOPS-DP-ALLOC` labels. | `Workload Optimization`, `Architecting & Workload Placement`, `Rate Optimization`, `Allocation` |

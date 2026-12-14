@@ -221,35 +221,40 @@
   }
 
   function toggleSettingsScopeInputs() {
-    const isOrg = $('setting-scope-type').value === 'organization';
-    $('setting-projects-wrap').classList.toggle('hidden', isOrg);
-    $('setting-org-wrap').classList.toggle('hidden', !isOrg);
+    const scope = $('setting-scope-type').value;
+    $('setting-projects-wrap').classList.toggle('hidden', scope === 'folder' || scope === 'organization');
+    $('setting-folder-wrap').classList.toggle('hidden', scope !== 'folder');
+    $('setting-org-wrap').classList.toggle('hidden', scope !== 'organization');
   }
 
   function toggleProcessScopeInputs() {
     const scope = $('proc-scope-type').value;
     $('proc-single-wrap').classList.toggle('hidden', scope !== 'single_project');
     $('proc-multi-wrap').classList.toggle('hidden', scope !== 'multi_project');
+    $('proc-folder-wrap').classList.toggle('hidden', scope !== 'folder');
     $('proc-org-wrap').classList.toggle('hidden', scope !== 'organization');
   }
 
   function readProcessScopePayload() {
     const scopeType = $('proc-scope-type').value;
     if (scopeType === 'single_project') {
-      return { scope_type: scopeType, project_ids: [$('proc-project').value].filter(Boolean), organization_id: '' };
+      return { scope_type: scopeType, project_ids: [$('proc-project').value].filter(Boolean), folder_id: '', organization_id: '' };
     }
     if (scopeType === 'multi_project') {
       const ids = $('proc-project-ids').value.split(',').map((s) => s.trim()).filter(Boolean);
-      return { scope_type: scopeType, project_ids: ids, organization_id: '' };
+      return { scope_type: scopeType, project_ids: ids, folder_id: '', organization_id: '' };
     }
-    return { scope_type: scopeType, project_ids: [], organization_id: $('proc-org-id').value.trim() };
+    if (scopeType === 'folder') {
+      return { scope_type: scopeType, project_ids: [], folder_id: $('proc-folder-id').value.trim(), organization_id: '' };
+    }
+    return { scope_type: scopeType, project_ids: [], folder_id: '', organization_id: $('proc-org-id').value.trim() };
   }
 
   function renderSettings(settings) {
     state.settings = settings;
     $('active-scope-badge').textContent = settings.scope_type === 'organization'
       ? `scope: org/${settings.organization_id}`
-      : `scope: ${settings.scope_type}`;
+      : (settings.scope_type === 'folder' ? `scope: folder/${settings.folder_id}` : `scope: ${settings.scope_type}`);
     $('active-mode-badge').textContent = `mode: ${settings.execution_mode}`;
     $('active-mode-badge').className = modeBadgeClass(settings.execution_mode);
     $('active-level-badge').textContent = `level: ${settings.autonomy_level}`;
@@ -263,9 +268,13 @@
     $('setting-project').value = settings.default_project_id;
     $('setting-scope-type').value = settings.scope_type;
     $('setting-target-projects').value = (settings.target_project_ids || []).join(',');
+    $('setting-folder-id').value = settings.folder_id || '';
     $('setting-org-id').value = settings.organization_id || '';
     setCheckedValues('setting_resource_type', settings.enabled_resource_types);
     toggleSettingsScopeInputs();
+    if (!$('proc-folder-id').value && settings.folder_id) {
+      $('proc-folder-id').value = settings.folder_id;
+    }
     if (!$('proc-org-id').value && settings.organization_id) {
       $('proc-org-id').value = settings.organization_id;
     }
@@ -294,7 +303,9 @@
       const tr = document.createElement('tr');
       const scopeLabel = run.scope_type === 'organization'
         ? `org/${run.organization_id} (${run.target_project_ids.length})`
-        : (run.target_project_ids || []).join(', ');
+        : (run.scope_type === 'folder'
+          ? `folder/${run.folder_id} (${run.target_project_ids.length})`
+          : (run.target_project_ids || []).join(', '));
       tr.append(
         el('td', '', run.run_id),
         el('td', '', scopeLabel),
@@ -688,6 +699,7 @@
       const scope = readProcessScopePayload();
       const params = new URLSearchParams({ scope_type: scope.scope_type });
       if (scope.project_ids.length) params.set('project_ids', scope.project_ids.join(','));
+      if (scope.folder_id) params.set('folder_id', scope.folder_id);
       if (scope.organization_id) params.set('organization_id', scope.organization_id);
       try {
         const preview = await api(`/v1/scope/preview?${params.toString()}`);
@@ -753,6 +765,7 @@
             default_project_id: $('setting-project').value.trim(),
             scope_type: $('setting-scope-type').value,
             target_project_ids: targetIds,
+            folder_id: $('setting-folder-id').value.trim(),
             organization_id: $('setting-org-id').value.trim(),
             enabled_resource_types: services,
           }),
@@ -775,10 +788,10 @@
           body: JSON.stringify({
             scope_type: scope.scope_type,
             project_ids: scope.project_ids,
+            folder_id: scope.folder_id,
             organization_id: scope.organization_id,
             resource_types: checkedValues('proc_resource_type'),
             location: $('proc-location').value.trim(),
-            cluster_name: $('proc-cluster').value.trim(),
             workflow: $('proc-workflow').value,
             execution_mode: modeVal,
             desired_specs_json: $('proc-manifests').value.trim(),

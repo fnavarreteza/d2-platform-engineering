@@ -53,13 +53,18 @@ _EXECUTION_MODE = flags.DEFINE_enum(
 _SCOPE_TYPE = flags.DEFINE_enum(
     'scope_type',
     default='single_project',
-    enum_values=['single_project', 'multi_project', 'organization'],
-    help='Default evaluation scope: single_project, multi_project, or organization.',
+    enum_values=['single_project', 'multi_project', 'folder', 'organization'],
+    help='Default evaluation scope: single_project, multi_project, folder, or organization.',
 )
 _TARGET_PROJECT_IDS = flags.DEFINE_string(
     'target_project_ids',
     default='',
     help='Comma-separated GCP project IDs for multi_project (or single_project).',
+)
+_FOLDER_ID = flags.DEFINE_string(
+    'folder_id',
+    default='',
+    help='GCP folder numeric ID used when scope_type=folder.',
 )
 _ORGANIZATION_ID = flags.DEFINE_string(
     'organization_id',
@@ -68,7 +73,7 @@ _ORGANIZATION_ID = flags.DEFINE_string(
 )
 _RESOURCE_TYPES = flags.DEFINE_string(
     'resource_types',
-    default='gke,cloud_sql,gce,dataproc,vertex_ai',
+    default='gke,cloud_run,cloud_sql,gce,dataproc,vertex_ai',
     help='Comma-separated GCP services to evaluate.',
 )
 _CLUSTER_MODE = flags.DEFINE_enum(
@@ -166,6 +171,7 @@ WorkflowType = Literal[
 class _RuntimeScopeConfig:
   scope_type: models.ScopeType
   target_project_ids: tuple[str, ...]
+  folder_id: str
   organization_id: str
   enabled_resource_types: tuple[models.ResourceType, ...]
 
@@ -177,6 +183,7 @@ class Day2RunRequest(pydantic.BaseModel):
   session_id: str = 'default-session'
   scope_type: models.ScopeType | None = None
   project_ids: list[str] | None = None
+  folder_id: str | None = None
   organization_id: str | None = None
   resource_types: list[models.ResourceType] | None = None
   prompt: str
@@ -207,6 +214,7 @@ class SettingsUpdateRequest(pydantic.BaseModel):
   min_confidence: float | None = pydantic.Field(default=None, ge=0.0, le=1.0)
   scope_type: models.ScopeType | None = None
   target_project_ids: list[str] | None = None
+  folder_id: str | None = None
   organization_id: str | None = None
   enabled_resource_types: list[models.ResourceType] | None = pydantic.Field(
       default=None, min_length=1
@@ -215,10 +223,11 @@ class SettingsUpdateRequest(pydantic.BaseModel):
 
 
 class ProcessCreateRequest(pydantic.BaseModel):
-  """Manual trigger payload across one project, multiple projects, or an org."""
+  """Manual trigger payload across projects, a folder, or an organization."""
 
   scope_type: models.ScopeType | None = None
   project_ids: list[str] | None = None
+  folder_id: str | None = None
   organization_id: str | None = None
   resource_types: list[models.ResourceType] | None = None
   location: str = ''
@@ -281,6 +290,7 @@ def create_runtime(
     security_mode: str = 'memory',
     telemetry_mode: str = 'memory',
     default_project_id: str = models.DEFAULT_PROJECT_ID,
+    default_folder_id: str = '',
     default_organization_id: str = '',
     known_projects: tuple[str, ...] = (),
     contacts_resolver: contacts.EssentialContactsResolver | None = None,
@@ -321,6 +331,7 @@ def create_runtime(
   resolved_scope = scope_resolver or (
       cloud_resources.GcpProjectScopeResolver(
           known_projects=seed_projects,
+          default_folder_id=default_folder_id,
           default_organization_id=default_organization_id,
       )
       if inventory_mode == 'gcp'
@@ -421,6 +432,7 @@ def _resolve_request_scope(
     *,
     scope_type: models.ScopeType | None,
     project_ids: Sequence[str] | None,
+    folder_id: str | None = None,
     organization_id: str | None,
     defaults: _RuntimeScopeConfig,
     toolset: gke_tools.GkeDay2Toolset,
@@ -432,18 +444,27 @@ def _resolve_request_scope(
       if project_ids is not None
       else defaults.target_project_ids or (toolset.default_project_id,)
   )
+  chosen_folder = (
+      folder_id if folder_id is not None else defaults.folder_id
+  )
   chosen_org = (
       organization_id if organization_id is not None else defaults.organization_id
   )
   if chosen_type == models.ScopeType.ORGANIZATION:
     chosen_projects = ()
+    chosen_folder = ''
+  elif chosen_type == models.ScopeType.FOLDER:
+    chosen_projects = ()
+    chosen_org = ''
   else:
+    chosen_folder = ''
     chosen_org = ''
   try:
     normalized = cloud_resources.validate_scope(
         models.EvaluationScope(
             scope_type=chosen_type,
             project_ids=chosen_projects,
+            folder_id=chosen_folder,
             organization_id=chosen_org,
         )
     )
@@ -880,6 +901,7 @@ def _run_deterministic_workflow(
       run_id=run_id,
       scope_type=scope.scope_type,
       target_project_ids=target_projects,
+      folder_id=scope.folder_id,
       organization_id=scope.organization_id,
       resource_types=resource_types,
       cluster_name=req.cluster_name,
@@ -978,6 +1000,7 @@ def build_fastapi_app(
     default_project_id: str = models.DEFAULT_PROJECT_ID,
     scope_type: models.ScopeType = models.ScopeType.SINGLE_PROJECT,
     target_project_ids: tuple[str, ...] = (),
+    folder_id: str = '',
     organization_id: str = '',
     enabled_resource_types: tuple[models.ResourceType, ...] = (
         models.ALL_RESOURCE_TYPES
@@ -996,12 +1019,16 @@ def build_fastapi_app(
 ) -> fastapi.FastAPI:
   """Constructs the FastAPI service and Day-2 management web interface."""
   initial_projects = target_project_ids or (default_project_id,)
+  initial_folder = cloud_resources.normalize_folder_id(folder_id) or (
+      models.DEFAULT_FOLDER_ID if inventory_mode == 'memory' else ''
+  )
   initial_org = cloud_resources.normalize_organization_id(organization_id) or (
       models.DEFAULT_ORGANIZATION_ID if inventory_mode == 'memory' else ''
   )
   scope_cfg = _RuntimeScopeConfig(
       scope_type=scope_type,
       target_project_ids=initial_projects,
+      folder_id=initial_folder,
       organization_id=initial_org,
       enabled_resource_types=cloud_resources.parse_resource_types(
           enabled_resource_types
@@ -1016,6 +1043,7 @@ def build_fastapi_app(
       security_mode=security_mode,
       telemetry_mode=telemetry_mode,
       default_project_id=default_project_id,
+      default_folder_id=initial_folder,
       default_organization_id=initial_org,
       known_projects=initial_projects,
       contacts_resolver=contacts_resolver,
@@ -1058,6 +1086,7 @@ def build_fastapi_app(
             min_confidence=gate.min_confidence,
             scope_type=scope_cfg.scope_type,
             target_project_ids=scope_cfg.target_project_ids,
+            folder_id=scope_cfg.folder_id,
             organization_id=scope_cfg.organization_id,
             enabled_resource_types=scope_cfg.enabled_resource_types,
             default_project_id=toolset.default_project_id,
@@ -1119,6 +1148,11 @@ def build_fastapi_app(
         if req.target_project_ids is not None
         else scope_cfg.target_project_ids
     )
+    next_folder = (
+        cloud_resources.normalize_folder_id(req.folder_id)
+        if req.folder_id is not None
+        else scope_cfg.folder_id
+    )
     next_org = (
         cloud_resources.normalize_organization_id(req.organization_id)
         if req.organization_id is not None
@@ -1127,6 +1161,7 @@ def build_fastapi_app(
     if (
         req.scope_type is not None
         or req.target_project_ids is not None
+        or req.folder_id is not None
         or req.organization_id is not None
     ):
       try:
@@ -1135,8 +1170,14 @@ def build_fastapi_app(
                 scope_type=next_scope_type,
                 project_ids=(
                     ()
-                    if next_scope_type == models.ScopeType.ORGANIZATION
+                    if next_scope_type
+                    in (models.ScopeType.FOLDER, models.ScopeType.ORGANIZATION)
                     else next_projects
+                ),
+                folder_id=(
+                    next_folder
+                    if next_scope_type == models.ScopeType.FOLDER
+                    else ''
                 ),
                 organization_id=(
                     next_org
@@ -1149,6 +1190,7 @@ def build_fastapi_app(
         raise fastapi.HTTPException(status_code=422, detail=str(exc)) from exc
       scope_cfg.scope_type = next_scope_type
       scope_cfg.target_project_ids = next_projects
+      scope_cfg.folder_id = next_folder
       scope_cfg.organization_id = next_org
     if req.enabled_resource_types is not None:
       scope_cfg.enabled_resource_types = cloud_resources.parse_resource_types(
@@ -1183,6 +1225,7 @@ def build_fastapi_app(
       request: fastapi.Request,
       scope_type: models.ScopeType | None = None,
       project_ids: str = '',
+      folder_id: str | None = None,
       organization_id: str | None = None,
   ) -> models.ScopeResolutionReport:
     user = require_user(request, _ALL_ROLES)
@@ -1194,6 +1237,7 @@ def build_fastapi_app(
     normalized, resolved = _resolve_request_scope(
         scope_type=scope_type,
         project_ids=parsed_ids,
+        folder_id=folder_id,
         organization_id=organization_id,
         defaults=scope_cfg,
         toolset=toolset,
@@ -1201,6 +1245,7 @@ def build_fastapi_app(
     )
     return {
         'scope_type': normalized.scope_type.value,
+        'folder_id': normalized.folder_id,
         'organization_id': normalized.organization_id,
         'project_count': len(resolved),
         'project_ids': resolved,
@@ -1252,6 +1297,7 @@ def build_fastapi_app(
       request: fastapi.Request,
       scope_type: models.ScopeType | None = None,
       project_ids: str = '',
+      folder_id: str | None = None,
       organization_id: str | None = None,
       resource_types: str = '',
   ) -> models.ScopeSecurityReport:
@@ -1264,6 +1310,7 @@ def build_fastapi_app(
     normalized, resolved = _resolve_request_scope(
         scope_type=scope_type,
         project_ids=parsed_ids,
+        folder_id=folder_id,
         organization_id=organization_id,
         defaults=scope_cfg,
         toolset=toolset,
@@ -1278,6 +1325,7 @@ def build_fastapi_app(
       return toolset.evaluate_scope_security(
           scope_type=normalized.scope_type.value,
           project_ids_csv=','.join(resolved),
+          folder_id=normalized.folder_id,
           organization_id=normalized.organization_id,
           resource_types_csv=rt_csv,
       )
@@ -1289,6 +1337,7 @@ def build_fastapi_app(
       request: fastapi.Request,
       scope_type: models.ScopeType | None = None,
       project_ids: str = '',
+      folder_id: str | None = None,
       organization_id: str | None = None,
       resource_types: str = '',
   ) -> models.ScopeFinOpsReport:
@@ -1301,6 +1350,7 @@ def build_fastapi_app(
     normalized, resolved = _resolve_request_scope(
         scope_type=scope_type,
         project_ids=parsed_ids,
+        folder_id=folder_id,
         organization_id=organization_id,
         defaults=scope_cfg,
         toolset=toolset,
@@ -1315,6 +1365,7 @@ def build_fastapi_app(
       return toolset.evaluate_scope_finops(
           scope_type=normalized.scope_type.value,
           project_ids_csv=','.join(resolved),
+          folder_id=normalized.folder_id,
           organization_id=normalized.organization_id,
           resource_types_csv=rt_csv,
       )
@@ -1326,6 +1377,7 @@ def build_fastapi_app(
       request: fastapi.Request,
       scope_type: models.ScopeType | None = None,
       project_ids: str = '',
+      folder_id: str | None = None,
       organization_id: str | None = None,
       resource_types: str = '',
       horizon_hours: float = fastapi.Query(
@@ -1342,6 +1394,7 @@ def build_fastapi_app(
     normalized, resolved = _resolve_request_scope(
         scope_type=scope_type,
         project_ids=parsed_ids,
+        folder_id=folder_id,
         organization_id=organization_id,
         defaults=scope_cfg,
         toolset=toolset,
@@ -1356,6 +1409,7 @@ def build_fastapi_app(
       return toolset.run_smoke_detector(
           scope_type=normalized.scope_type.value,
           project_ids_csv=','.join(resolved),
+          folder_id=normalized.folder_id,
           organization_id=normalized.organization_id,
           resource_types_csv=rt_csv,
           horizon_hours=horizon_hours,
@@ -1450,6 +1504,7 @@ def build_fastapi_app(
     normalized, resolved_projects = _resolve_request_scope(
         scope_type=req.scope_type,
         project_ids=req.project_ids,
+        folder_id=req.folder_id,
         organization_id=req.organization_id,
         defaults=scope_cfg,
         toolset=toolset,
@@ -1912,6 +1967,7 @@ def build_fastapi_app(
     normalized, resolved_projects = _resolve_request_scope(
         scope_type=req.scope_type,
         project_ids=req.project_ids,
+        folder_id=req.folder_id,
         organization_id=req.organization_id,
         defaults=scope_cfg,
         toolset=toolset,
@@ -1981,6 +2037,7 @@ def main(argv: Sequence[str]) -> None:
         default_project_id=default_project,
         scope_type=scope_type,
         target_project_ids=target_projects,
+        folder_id=_FOLDER_ID.value,
         organization_id=_ORGANIZATION_ID.value,
         enabled_resource_types=enabled_resources,
         dev_user_email=_DEV_USER_EMAIL.value,
@@ -1997,6 +2054,7 @@ def main(argv: Sequence[str]) -> None:
       security_mode=_SECURITY_MODE.value,
       telemetry_mode=_TELEMETRY_MODE.value,
       default_project_id=default_project,
+      default_folder_id=_FOLDER_ID.value,
       default_organization_id=_ORGANIZATION_ID.value,
       known_projects=target_projects,
   )

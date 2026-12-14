@@ -92,9 +92,9 @@ def build_day2_platform_agent(
       instruction=(
           'Use list_gke_deployments, list_cloud_resources, '
           'detect_gke_manifest_drift, and detect_resource_drift to identify '
-          'configuration drift across GKE, Cloud SQL, GCE, Dataproc, and '
-          'Vertex AI, then draft a minimal YAML/JSON reconciliation patch '
-          'obeying blast-radius limits.'
+          'configuration drift across GKE, Cloud Run, Cloud SQL, GCE, '
+          'Dataproc, and Vertex AI, then draft a minimal YAML/JSON '
+          'reconciliation patch obeying blast-radius limits.'
       ),
       tools=[
           toolset.list_gke_deployments,
@@ -143,9 +143,10 @@ def build_day2_platform_agent(
       description='Runs per-service FinOps Foundation usage and rate reviews.',
       instruction=(
           'Call evaluate_scope_finops (or analyze_finops_rightsizing for a '
-          'single GKE cluster) across single_project, multi_project, or '
-          'organization scope covering GKE, Cloud SQL, GCE, Dataproc, and '
-          'Vertex AI. Report estimated savings (noting reference list-price '
+          'single GKE cluster) across single_project, multi_project, folder, '
+          'or organization scope covering GKE, Cloud Run, Cloud SQL, GCE, '
+          'Dataproc, and Vertex AI. Report estimated savings (noting '
+          'reference list-price '
           'basis), Allocation label compliance, Workload Optimization, Rate '
           'Optimization, Architecting & Workload Placement, and Sustainability '
           'assessments from each service evaluator.'
@@ -190,8 +191,9 @@ def build_day2_platform_agent(
       description='Prioritizes reachable CVEs and routes fixes or reports.',
       instruction=(
           'Call evaluate_scope_security (or prioritize_reachable_cves for a '
-          'single GKE cluster) and list_cloud_resources across GKE, Cloud SQL, '
-          'GCE, Dataproc, and Vertex AI to analyze CVEs (CVSS, known '
+          'single GKE cluster) and list_cloud_resources across GKE, Cloud Run, '
+          'Cloud SQL, GCE, Dataproc, and Vertex AI to analyze CVEs (CVSS, '
+          'known '
           'exploitation, package/fixed versions) and security posture '
           'baselines. Pass project_id, resource_type, resource_name, '
           'recommendation, recommended_patch_yaml, and category '
@@ -219,9 +221,10 @@ def build_day2_platform_agent(
       model=pro_model,
       description='Forecasts emerging service and infrastructure failures.',
       instruction=(
-          'Call run_smoke_detector across single_project, multi_project, or '
-          'organization scope for GKE, Cloud SQL, GCE, Dataproc, and Vertex AI '
-          'to detect rising utilization trends (time-to-breach), EWMA z-score '
+          'Call run_smoke_detector across single_project, multi_project, '
+          'folder, or organization scope for GKE, Cloud Run, Cloud SQL, GCE, '
+          'Dataproc, and Vertex AI to detect rising utilization trends '
+          '(time-to-breach), EWMA z-score '
           'spikes, and accelerating saturation before outages occur. For '
           'critical_imminent and warning_trending forecasts, pass project_id, '
           'resource_type, resource_name, recommendation, recommended_patch_yaml, '
@@ -242,14 +245,14 @@ def build_day2_platform_agent(
       name='day2_orchestrator',
       model=flash_model,
       description=(
-          'Primary Day-2 control-plane router across GKE, Cloud SQL, GCE, '
-          'Dataproc, and Vertex AI for project, multi-project, or org scopes.'
+          'Primary Day-2 control-plane router across GKE, Cloud Run, Cloud SQL, '
+          'GCE, Dataproc, and Vertex AI for project, folder, or org scopes.'
       ),
       instruction=(
           'You are the Day-2 Engineering Control Plane Orchestrator for GCP '
-          'workloads (GKE, Cloud SQL, GCE, Dataproc, and Vertex AI). Use '
-          'resolve_scope_projects to expand single_project, multi_project, or '
-          'organization targets, delegate to sre_triage_pipeline, '
+          'workloads (GKE, Cloud Run, Cloud SQL, GCE, Dataproc, and Vertex AI). '
+          'Use resolve_scope_projects to expand single_project, multi_project, '
+          'folder, or organization targets, delegate to sre_triage_pipeline, '
           'smoke_detector_agent, drift_iac_loop, finops_pipeline, or '
           'secops_cve_agent, use list_project_essential_contacts when asked '
           'who receives a project report, and deliver reports per project '

@@ -8,6 +8,7 @@ import enum
 from typing import TypedDict
 
 DEFAULT_PROJECT_ID = 'example-platform-pilot'
+DEFAULT_FOLDER_ID = '987654321098'
 DEFAULT_ORGANIZATION_ID = '123456789012'
 
 
@@ -16,6 +17,7 @@ class ScopeType(str, enum.Enum):
 
   SINGLE_PROJECT = 'single_project'
   MULTI_PROJECT = 'multi_project'
+  FOLDER = 'folder'
   ORGANIZATION = 'organization'
 
 
@@ -23,6 +25,7 @@ class ResourceType(str, enum.Enum):
   """Supported Google Cloud workload/service platforms for Day-2 evaluation."""
 
   GKE = 'gke'
+  CLOUD_RUN = 'cloud_run'
   CLOUD_SQL = 'cloud_sql'
   GCE = 'gce'
   DATAPROC = 'dataproc'
@@ -31,6 +34,7 @@ class ResourceType(str, enum.Enum):
 
 ALL_RESOURCE_TYPES: tuple[ResourceType, ...] = (
     ResourceType.GKE,
+    ResourceType.CLOUD_RUN,
     ResourceType.CLOUD_SQL,
     ResourceType.GCE,
     ResourceType.DATAPROC,
@@ -99,6 +103,7 @@ class ScopeResolutionReport(TypedDict):
   """JSON-serializable result of expanding an evaluation scope to projects."""
 
   scope_type: str
+  folder_id: str
   organization_id: str
   project_count: int
   project_ids: tuple[str, ...]
@@ -340,10 +345,11 @@ class RemediationStatus(str, enum.Enum):
 
 @dataclasses.dataclass(frozen=True)
 class EvaluationScope:
-  """Canonical selector for one project, multiple projects, or an org."""
+  """Canonical selector for projects, a folder, or an entire organization."""
 
   scope_type: ScopeType = ScopeType.SINGLE_PROJECT
   project_ids: tuple[str, ...] = (DEFAULT_PROJECT_ID,)
+  folder_id: str = ''
   organization_id: str = ''
 
 
@@ -528,6 +534,7 @@ class PlatformSettings:
   min_confidence: float
   scope_type: ScopeType
   target_project_ids: tuple[str, ...]
+  folder_id: str
   organization_id: str
   enabled_resource_types: tuple[ResourceType, ...]
   default_project_id: str
@@ -556,6 +563,7 @@ class ProcessRun:
   run_id: str
   scope_type: ScopeType
   target_project_ids: tuple[str, ...]
+  folder_id: str
   organization_id: str
   resource_types: tuple[ResourceType, ...]
   cluster_name: str

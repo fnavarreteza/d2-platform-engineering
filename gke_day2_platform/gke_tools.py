@@ -413,12 +413,31 @@ class GkeDay2Toolset:
       cluster_name: str = '',
       namespace: str = '',
   ) -> tuple[models.CloudResourceSnapshot, ...]:
-    """Returns snapshots across GKE, Cloud SQL, GCE, Dataproc, and Vertex AI."""
+    """Returns unified snapshots across all supported GCP services."""
     items: list[models.CloudResourceSnapshot] = []
     if models.ResourceType.GKE in resource_types:
-      items.extend(
-          self._gke_snapshots_as_resources(project_id, cluster_name, namespace)
-      )
+      if isinstance(
+          self.resource_data_source, cloud_resources.GcpCloudAssetDataSource
+      ):
+        cai_gke = self.resource_data_source.get_resources(
+            project_id=project_id,
+            resource_types=(models.ResourceType.GKE,),
+            location=location,
+        )
+        if cluster_name:
+          cai_gke = tuple(s for s in cai_gke if s.name == cluster_name)
+        items.extend(cai_gke)
+      else:
+        gke_items = self._gke_snapshots_as_resources(
+            project_id, cluster_name, namespace
+        )
+        if not gke_items:
+          gke_items = self.resource_data_source.get_resources(
+              project_id=project_id,
+              resource_types=(models.ResourceType.GKE,),
+              location=location,
+          )
+        items.extend(gke_items)
     non_gke = tuple(rt for rt in resource_types if rt != models.ResourceType.GKE)
     if non_gke:
       items.extend(
@@ -432,9 +451,10 @@ class GkeDay2Toolset:
       self,
       scope_type: str = 'single_project',
       project_ids_csv: str = '',
+      folder_id: str = '',
       organization_id: str = '',
   ) -> models.ScopeResolutionReport:
-    """Expands single_project, multi_project, or organization to project IDs."""
+    """Expands projects, folder, or organization scope to active project IDs."""
     parsed_type = models.ScopeType(scope_type)
     raw_ids = tuple(p.strip() for p in project_ids_csv.split(',') if p.strip())
     if parsed_type == models.ScopeType.SINGLE_PROJECT and not raw_ids:
@@ -442,11 +462,13 @@ class GkeDay2Toolset:
     scope = models.EvaluationScope(
         scope_type=parsed_type,
         project_ids=raw_ids,
+        folder_id=folder_id,
         organization_id=organization_id,
     )
     resolved = self.scope_resolver.resolve_projects(scope)
     return {
         'scope_type': parsed_type.value,
+        'folder_id': cloud_resources.normalize_folder_id(folder_id),
         'organization_id': cloud_resources.normalize_organization_id(
             organization_id
         ),
@@ -618,6 +640,7 @@ class GkeDay2Toolset:
       self,
       scope_type: str = 'single_project',
       project_ids_csv: str = '',
+      folder_id: str = '',
       organization_id: str = '',
       resource_types_csv: str = '',
   ) -> models.ScopeFinOpsReport:
@@ -625,6 +648,7 @@ class GkeDay2Toolset:
     scope_report = self.resolve_scope_projects(
         scope_type=scope_type,
         project_ids_csv=project_ids_csv,
+        folder_id=folder_id,
         organization_id=organization_id,
     )
     res_types = cloud_resources.parse_resource_types(
@@ -698,6 +722,7 @@ class GkeDay2Toolset:
       self,
       scope_type: str = 'single_project',
       project_ids_csv: str = '',
+      folder_id: str = '',
       organization_id: str = '',
       resource_types_csv: str = '',
       horizon_hours: float = smoke_detector.DEFAULT_HORIZON_HOURS,
@@ -709,6 +734,7 @@ class GkeDay2Toolset:
     scope_report = self.resolve_scope_projects(
         scope_type=scope_type,
         project_ids_csv=project_ids_csv,
+        folder_id=folder_id,
         organization_id=organization_id,
     )
     res_types = cloud_resources.parse_resource_types(
@@ -750,6 +776,7 @@ class GkeDay2Toolset:
       self,
       scope_type: str = 'single_project',
       project_ids_csv: str = '',
+      folder_id: str = '',
       organization_id: str = '',
       resource_types_csv: str = '',
   ) -> models.ScopeSecurityReport:
@@ -757,6 +784,7 @@ class GkeDay2Toolset:
     scope_report = self.resolve_scope_projects(
         scope_type=scope_type,
         project_ids_csv=project_ids_csv,
+        folder_id=folder_id,
         organization_id=organization_id,
     )
     res_types = cloud_resources.parse_resource_types(

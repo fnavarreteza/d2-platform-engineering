@@ -17,6 +17,7 @@ provider "google" {
 locals {
   readonly_evaluation_roles = [
     "roles/container.viewer",
+    "roles/run.viewer",
     "roles/cloudsql.viewer",
     "roles/compute.viewer",
     "roles/dataproc.viewer",
@@ -45,6 +46,10 @@ locals {
       role    = pair[1]
     }
   }
+
+  folder_evaluation_roles = var.scope_type == "folder" && var.folder_id != "" ? toset(concat(local.readonly_evaluation_roles, [
+    "roles/resourcemanager.folderViewer",
+  ])) : toset([])
 
   org_evaluation_roles = var.scope_type == "organization" && var.organization_id != "" ? toset(concat(local.readonly_evaluation_roles, [
     "roles/resourcemanager.organizationViewer",
@@ -81,6 +86,13 @@ resource "google_project_iam_member" "multi_project_observer_roles" {
   member   = "serviceAccount:${google_service_account.day2_observer.email}"
 }
 
+resource "google_folder_iam_member" "folder_observer_roles" {
+  for_each = local.folder_evaluation_roles
+  folder   = "folders/${trimprefix(var.folder_id, "folders/")}"
+  role     = each.value
+  member   = "serviceAccount:${google_service_account.day2_observer.email}"
+}
+
 resource "google_organization_iam_member" "org_observer_roles" {
   for_each = local.org_evaluation_roles
   org_id   = var.organization_id
@@ -106,6 +118,7 @@ resource "google_cloud_run_v2_service" "day2_runtime" {
   depends_on = [
     google_project_iam_member.observer_roles,
     google_project_iam_member.multi_project_observer_roles,
+    google_folder_iam_member.folder_observer_roles,
     google_organization_iam_member.org_observer_roles,
   ]
 
@@ -123,6 +136,7 @@ resource "google_cloud_run_v2_service" "day2_runtime" {
         "--execution_mode=${var.execution_mode}",
         "--scope_type=${var.scope_type}",
         "--target_project_ids=${join(",", local.effective_target_projects)}",
+        "--folder_id=${var.folder_id}",
         "--organization_id=${var.organization_id}",
         "--resource_types=${join(",", var.resource_types)}",
         "--cluster_mode=${var.cluster_mode}",
@@ -144,10 +158,6 @@ resource "google_cloud_run_v2_service" "day2_runtime" {
       env {
         name  = "GOOGLE_CLOUD_LOCATION"
         value = var.region
-      }
-      env {
-        name  = "TARGET_GKE_CLUSTER"
-        value = var.gke_cluster_name
       }
       env {
         name  = "ADMIN_REPORT_TOPIC"
@@ -203,11 +213,12 @@ resource "google_cloud_scheduler_job" "daily_day2_audit" {
       user_id         = "cloud-scheduler"
       session_id      = "daily-audit"
       scope_type      = var.scope_type
-      project_ids     = var.scope_type == "organization" ? [] : local.effective_target_projects
+      project_ids     = contains(["folder", "organization"], var.scope_type) ? [] : local.effective_target_projects
+      folder_id       = var.scope_type == "folder" ? var.folder_id : ""
       organization_id = var.scope_type == "organization" ? var.organization_id : ""
       resource_types  = var.resource_types
       execution_mode  = "notification_only"
-      prompt          = "Run drift, FinOps rightsizing, and security evaluations across enabled GCP services and deliver reports per project to Essential Contacts."
+      prompt          = "Run drift, FinOps Foundation, Smoke Detector, and security evaluations across all discovered GKE, Cloud Run, Cloud SQL, GCE, Dataproc, and Vertex AI resources and deliver reports per project to Essential Contacts."
     }))
     headers = {
       "Content-Type" = "application/json"

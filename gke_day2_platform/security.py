@@ -20,6 +20,11 @@ _SEVERITY_DEFAULT_CVSS = immutabledict.immutabledict({
 _RESOURCE_BY_SCC_TYPE = immutabledict.immutabledict({
     'google.container.Cluster': models.ResourceType.GKE,
     'container.googleapis.com/Cluster': models.ResourceType.GKE,
+    'google.run.Service': models.ResourceType.CLOUD_RUN,
+    'google.run.Revision': models.ResourceType.CLOUD_RUN,
+    'google.cloud.run.Service': models.ResourceType.CLOUD_RUN,
+    'google.cloud.run.Revision': models.ResourceType.CLOUD_RUN,
+    'run.googleapis.com/Service': models.ResourceType.CLOUD_RUN,
     'google.cloud.sql.Instance': models.ResourceType.CLOUD_SQL,
     'sqladmin.googleapis.com/Instance': models.ResourceType.CLOUD_SQL,
     'google.compute.Instance': models.ResourceType.GCE,
@@ -120,6 +125,7 @@ def build_recommendation(
   )
   service_step = {
       'gke': 'rebuild the container image pinned by digest, and open a GitOps PR',
+      'cloud_run': 'rebuild the Cloud Run container image pinned by @sha256 digest and deploy a new revision via IaC',
       'cloud_sql': 'schedule a maintenance version upgrade window via IaC',
       'gce': 'roll out an OS Patch job / refreshed golden VM image via canary wave',
       'dataproc': 'recreate the cluster on the patched Dataproc image sub-minor version',
@@ -320,6 +326,73 @@ def evaluate_posture_baselines(
                 f'resource: vertex_ai_endpoint.{snap.name}\n'
                 f'current_image: {snap.version}\n'
                 'target_image_policy: pin_immutable_sha256_digest'
+            ),
+        })
+    elif rt == models.ResourceType.CLOUD_RUN:
+      if (
+          cfg.get('allow_unauthenticated', '').lower() == 'true'
+          and cfg.get('ingress', 'all').lower() == 'all'
+      ):
+        findings.append({
+            **base,
+            'finding_id': 'POSTURE-RUN-001',
+            'severity': 'HIGH',
+            'cvss_score': 8.1,
+            'internet_exposed': True,
+            'summary': (
+                'Cloud Run service allows unauthenticated public internet '
+                'invocations (ingress=all).'
+            ),
+            'recommendation': (
+                f'Restrict ingress on Cloud Run service {snap.name} to '
+                'INGRESS_TRAFFIC_INTERNAL_ONLY (or front with Cloud Armor/IAP) '
+                'and remove allUsers roles/run.invoker if not intentionally public.'
+            ),
+            'remediation_patch_yaml': (
+                f'resource: google_cloud_run_v2_service.{snap.name}\n'
+                'ingress: INGRESS_TRAFFIC_INTERNAL_ONLY\n'
+                'iam_remove_member: allUsers'
+            ),
+        })
+      if snap.version.endswith(':latest'):
+        findings.append({
+            **base,
+            'finding_id': 'POSTURE-RUN-002',
+            'severity': 'HIGH',
+            'cvss_score': 7.3,
+            'internet_exposed': cfg.get('ingress', '').lower() == 'all',
+            'summary': 'Cloud Run service uses mutable :latest container tag.',
+            'recommendation': (
+                f'Pin the container image on Cloud Run service {snap.name} to '
+                'an immutable @sha256 digest.'
+            ),
+            'remediation_patch_yaml': (
+                f'resource: google_cloud_run_v2_service.{snap.name}\n'
+                f'current_image: {snap.version}\n'
+                'target_image_policy: pin_immutable_sha256_digest'
+            ),
+        })
+      if cfg.get('service_account', '').endswith(
+          '-compute@developer.gserviceaccount.com'
+      ):
+        findings.append({
+            **base,
+            'finding_id': 'POSTURE-RUN-003',
+            'severity': 'MEDIUM',
+            'cvss_score': 6.4,
+            'internet_exposed': False,
+            'summary': (
+                'Cloud Run service runs as the default Compute Engine service '
+                'account.'
+            ),
+            'recommendation': (
+                f'Assign a dedicated least-privilege service account to Cloud '
+                f'Run service {snap.name} instead of the default Compute Engine SA.'
+            ),
+            'remediation_patch_yaml': (
+                f'resource: google_cloud_run_v2_service.{snap.name}\n'
+                'template:\n'
+                f'  service_account: "{snap.name}-sa@{snap.project_id}.iam.gserviceaccount.com"'
             ),
         })
     elif rt == models.ResourceType.GKE:
@@ -574,6 +647,7 @@ class GcpArtifactAnalysisScanner:
   ) -> tuple[models.RawSecurityFinding, ...]:
     container_types = set(resource_types) & {
         models.ResourceType.GKE,
+        models.ResourceType.CLOUD_RUN,
         models.ResourceType.VERTEX_AI,
     }
     if not container_types:
@@ -603,11 +677,7 @@ class GcpArtifactAnalysisScanner:
       res_type = (
           matched.resource_type
           if matched is not None
-          else (
-              models.ResourceType.GKE
-              if models.ResourceType.GKE in container_types
-              else models.ResourceType.VERTEX_AI
-          )
+          else sorted(container_types, key=lambda r: r.value)[0]
       )
       res_name = (
           matched.name if matched is not None else resource_uri.rsplit('/', 1)[-1]

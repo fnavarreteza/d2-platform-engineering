@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 import immutabledict
 
 from gke_day2_platform import models
+from gke_day2_platform.finops import cloud_run
 from gke_day2_platform.finops import cloud_sql
 from gke_day2_platform.finops import common
 from gke_day2_platform.finops import dataproc
@@ -22,6 +23,7 @@ ServiceFinOpsEvaluator = Callable[
 EVALUATORS_BY_RESOURCE: Mapping[models.ResourceType, ServiceFinOpsEvaluator] = (
     immutabledict.immutabledict({
         models.ResourceType.GKE: gke.evaluate,
+        models.ResourceType.CLOUD_RUN: cloud_run.evaluate,
         models.ResourceType.CLOUD_SQL: cloud_sql.evaluate,
         models.ResourceType.GCE: gce.evaluate,
         models.ResourceType.DATAPROC: dataproc.evaluate,
@@ -60,6 +62,7 @@ __all__ = (
     'EVALUATORS_BY_RESOURCE',
     'PRICING_BASIS',
     'ServiceFinOpsEvaluator',
+    'cloud_run',
     'cloud_sql',
     'common',
     'compute_rightsizing_totals',

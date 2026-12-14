@@ -9,20 +9,14 @@ variable "region" {
   default     = "us-central1"
 }
 
-variable "gke_cluster_name" {
-  description = "Optional default GKE cluster name."
-  type        = string
-  default     = ""
-}
-
 variable "scope_type" {
-  description = "Target hierarchy scope: single_project, multi_project, or organization."
+  description = "Target hierarchy scope: single_project, multi_project, folder, or organization."
   type        = string
   default     = "single_project"
 
   validation {
-    condition     = contains(["single_project", "multi_project", "organization"], var.scope_type)
-    error_message = "scope_type must be single_project, multi_project, or organization."
+    condition     = contains(["single_project", "multi_project", "folder", "organization"], var.scope_type)
+    error_message = "scope_type must be single_project, multi_project, folder, or organization."
   }
 }
 
@@ -32,6 +26,12 @@ variable "target_project_ids" {
   default     = []
 }
 
+variable "folder_id" {
+  description = "Numeric GCP folder ID required when scope_type is folder."
+  type        = string
+  default     = ""
+}
+
 variable "organization_id" {
   description = "Numeric GCP organization ID required when scope_type is organization."
   type        = string
@@ -39,15 +39,15 @@ variable "organization_id" {
 }
 
 variable "resource_types" {
-  description = "GCP services included in Day-2 evaluations."
+  description = "GCP services automatically discovered and evaluated within the selected scope."
   type        = list(string)
-  default     = ["gke", "cloud_sql", "gce", "dataproc", "vertex_ai"]
+  default     = ["gke", "cloud_run", "cloud_sql", "gce", "dataproc", "vertex_ai"]
 
   validation {
     condition = length(var.resource_types) > 0 && alltrue([
-      for rt in var.resource_types : contains(["gke", "cloud_sql", "gce", "dataproc", "vertex_ai"], rt)
+      for rt in var.resource_types : contains(["gke", "cloud_run", "cloud_sql", "gce", "dataproc", "vertex_ai"], rt)
     ])
-    error_message = "resource_types entries must be from gke, cloud_sql, gce, dataproc, vertex_ai."
+    error_message = "resource_types entries must be from gke, cloud_run, cloud_sql, gce, dataproc, vertex_ai."
   }
 }
 

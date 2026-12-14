@@ -1,24 +1,26 @@
 # Build Prompt: Multi-Service GCP Day-2 Agentic Engineering Platform (Gemini + Google ADK)
 
-Use the consolidated prompt below verbatim (replacing the bracketed placeholders in **Target Defaults**) with Gemini or an AI coding agent to recreate the complete, standalone **GCP Day-2 Agentic Engineering Platform** (`v0.5.0`), covering **single-project, multi-project, or full Google Cloud organization** scopes, **GKE, Cloud SQL, GCE, Dataproc, and Vertex AI**, **per-service FinOps Foundation assessment modules**, a **predictive Smoke Detector forecasting engine**, **CVE analysis and deterministic security posture baselines**, per-project **Google Cloud Essential Contacts** report delivery, **three canonical operating modes** (`dry_run`, `notification_only`, `automatic`), the **7-tab role-gated management web console**, Terraform, Cloud Build, OPA policy, tests, and docs (see `MODULES_GUIDE.md` for an onboarding walkthrough of every file).
+Use the consolidated prompt below verbatim (replacing the bracketed placeholders in **Target Defaults**) with Gemini or an AI coding agent to recreate the complete, standalone **GCP Day-2 Agentic Engineering Platform** (`v0.6.0`), covering **single-project, multi-project, folder, or full Google Cloud organization** scopes, **GKE, Cloud Run, Cloud SQL, GCE, Dataproc, and Vertex AI** (discovered automatically with **no GKE cluster required at deploy time**), **per-service FinOps Foundation assessment modules**, a **predictive Smoke Detector forecasting engine**, **CVE analysis and deterministic security posture baselines**, per-project **Google Cloud Essential Contacts** report delivery, **three canonical operating modes** (`dry_run`, `notification_only`, `automatic`), the **7-tab role-gated management web console**, Terraform, Cloud Build, OPA policy, tests, and docs (see `MODULES_GUIDE.md` for an onboarding walkthrough of every file).
 
 ---
 
 ```text
 You are a Staff Platform Engineer and AI Systems Architect. Build a standalone,
 brownfield-first **Multi-Service GCP Day-2 Agentic Engineering Platform**
-(`v0.5.0`, retaining package name `gke_day2_platform` for repository continuity)
+(`v0.6.0`, retaining package name `gke_day2_platform` for repository continuity)
 using **Python 3.12**, **Gemini**, **Google Agent Development Kit (ADK)**,
 **Google Cloud Asset Inventory v1**, **Google Cloud Essential Contacts v1**,
 **Security Command Center v1**, **Artifact Analysis (Grafeas)**, **Google Cloud
 Monitoring v3**, **FastAPI**, **Open Policy Agent (OPA / Rego)**, **Terraform**,
 and **Google Cloud Run v2**.
 
-The platform overlays existing **GKE**, **Cloud SQL**, **GCE**, **Dataproc**,
-and **Vertex AI** deployments across a **single project** (`single_project`),
-an explicit list of **multiple projects** (`multi_project`), or an **entire
-Google Cloud organization** (`organization`) without rewriting applications or
-replacing Day-1 IaC/CI/CD pipelines. It operates under strict **Bounded Autonomy
+The platform overlays existing **GKE**, **Cloud Run**, **Cloud SQL**, **GCE**,
+**Dataproc**, and **Vertex AI** deployments across a **single project**
+(`single_project`), an explicit list of **multiple projects** (`multi_project`),
+a **GCP folder** (`folder`), or an **entire Google Cloud organization**
+(`organization`) without requiring a pre-configured GKE cluster at deploy time
+and without rewriting applications or replacing Day-1 IaC/CI/CD pipelines. It
+operates under strict **Bounded Autonomy
 (L0–L3)** with three canonical operating modes (**Dry Run**, **Notification Only
 / Report**, and **Automatic**), delivers per-project reports strictly to
 verified recipients from **Google Cloud Essential Contacts**, and exposes a
@@ -30,14 +32,15 @@ manage users and project contact overrides, and manually handle remediations.
 ## Target Defaults (Parameterize via flags/env/tfvars — never hardcode secrets)
 - Package name: `gke_day2_platform`
 - Default GCP region: `[REGION, e.g. us-central1]`
-- Sample GCP org ID (fixtures/docs only): `[ORG_ID, e.g. 123456789012]`
+- Sample GCP folder & org IDs (fixtures/docs only):
+  `[FOLDER_ID, e.g. 987654321098]`, `[ORG_ID, e.g. 123456789012]`
 - Sample GCP project IDs (fixtures/docs only):
   `[PROJECT_A, e.g. example-platform-pilot]`,
   `[PROJECT_B, e.g. example-payments-prod]`,
   `[PROJECT_C, e.g. example-analytics-prod]`
-- Sample GKE cluster names (fixtures/examples only):
-  `[CLUSTER_A, e.g. prod-gke-cluster-1]`,
-  `[CLUSTER_B, e.g. payments-gke-cluster-1]`
+- No GKE cluster name is required in installation variables or Terraform; GKE
+  clusters and all other services are discovered automatically across the scope
+  via Cloud Asset Inventory v1.
 - Workload Kubernetes labels: `[TIER_LABEL, e.g. platform.example.com/tier]`,
   `[PROJECT_LABEL, e.g. platform.example.com/project-id]`
 - Default GitOps repository placeholder: `[GITOPS_REPO, e.g. example-org/gitops-gke]`
@@ -52,7 +55,7 @@ manage users and project contact overrides, and manually handle remediations.
   - Fast routing & telemetry model (`FLASH_MODEL`): `gemini-2.5-flash`
   - Deep reasoning & risk model (`PRO_MODEL`): `gemini-2.5-pro`
 
-## Repository Layout (42 files)
+## Repository Layout (43 files)
 Create this standalone structure with no monorepo-specific import paths and no
 external frontend build toolchain or CDN dependencies (so the console loads
 cleanly behind `INGRESS_TRAFFIC_INTERNAL_ONLY` VPCs):
@@ -77,6 +80,7 @@ cleanly behind `INGRESS_TRAFFIC_INTERNAL_ONLY` VPCs):
 │   │   ├── __init__.py
 │   │   ├── common.py
 │   │   ├── gke.py
+│   │   ├── cloud_run.py
 │   │   ├── cloud_sql.py
 │   │   ├── gce.py
 │   │   ├── dataproc.py
@@ -118,10 +122,11 @@ Use `from __future__ import annotations`, strict type hints, immutable
 `TypedDict` contracts:
 - Enums (single canonical values — no duplicate aliases):
   - `ScopeType(str, enum.Enum)`: `SINGLE_PROJECT = "single_project"`,
-    `MULTI_PROJECT = "multi_project"`, `ORGANIZATION = "organization"`.
-  - `ResourceType(str, enum.Enum)`: `GKE = "gke"`, `CLOUD_SQL = "cloud_sql"`,
-    `GCE = "gce"`, `DATAPROC = "dataproc"`, `VERTEX_AI = "vertex_ai"` (plus
-    `ALL_RESOURCE_TYPES` tuple).
+    `MULTI_PROJECT = "multi_project"`, `FOLDER = "folder"`,
+    `ORGANIZATION = "organization"`.
+  - `ResourceType(str, enum.Enum)`: `GKE = "gke"`, `CLOUD_RUN = "cloud_run"`,
+    `CLOUD_SQL = "cloud_sql"`, `GCE = "gce"`, `DATAPROC = "dataproc"`,
+    `VERTEX_AI = "vertex_ai"` (plus `ALL_RESOURCE_TYPES` tuple).
   - `AutonomyLevel(enum.IntEnum)`: `L0_OBSERVER = 0`, `L1_PR_COPILOT = 1`,
     `L2_ASSISTED = 2`, `L3_BOUNDED = 3`.
   - `ExecutionMode(str, enum.Enum)`: `DRY_RUN = "dry_run"`,
@@ -185,23 +190,23 @@ Use `from __future__ import annotations`, strict type hints, immutable
 ### 2. `gke_day2_platform/cloud_resources.py`
 Implement scope resolution and multi-service inventory via **Google Cloud Asset
 Inventory v1** (`google-cloud-asset>=4.5.0`):
-- `normalize_organization_id`, `parse_resource_types`, and `validate_scope`
-  (1 project for `single_project`, `>= 1` unique projects for `multi_project`,
-  non-empty numeric `organization_id` stripping optional `organizations/` for
+- `normalize_folder_id`, `normalize_organization_id`, `parse_resource_types`,
+  and `validate_scope` (1 project for `single_project`, `>= 1` unique projects
+  for `multi_project`, non-empty numeric `folder_id` stripping `folders/` for
+  `folder`, non-empty numeric `organization_id` stripping `organizations/` for
   `organization`).
 - `ProjectScopeResolver` protocol: `InMemoryProjectScopeResolver` (seeded with
-  3 projects under `[ORG_ID]`) and `GcpProjectScopeResolver` calling
-  `AssetServiceClient().search_all_resources(scope=f"organizations/{org_id}", asset_types=["cloudresourcemanager.googleapis.com/Project"], query="state:ACTIVE")`,
-  reading `additional_attributes["projectId"]` for recursive folder discovery.
+  sample folder `[FOLDER_ID]` and org `[ORG_ID]`) and `GcpProjectScopeResolver`
+  calling `AssetServiceClient().search_all_resources` on `folders/{folder_id}`
+  or `organizations/{org_id}` with `asset_types=["cloudresourcemanager.googleapis.com/Project"]`
+  and `query="state:ACTIVE"`.
 - `CloudResourceDataSource` protocol: `InMemoryCloudResourceDataSource`
-  (fixtures covering `cloud_sql`, `gce`, `dataproc`, and `vertex_ai` across the
-  3 projects, plus sample CVE records with package metadata including an
-  exploited critical GCE kernel CVE `CVE-2026-4305` and an unfixable Vertex AI
-  CVE `CVE-2026-4507`) and `GcpCloudAssetDataSource` querying
-  `sqladmin.googleapis.com/Instance`, `compute.googleapis.com/Instance`,
-  `dataproc.googleapis.com/Cluster`, and `aiplatform.googleapis.com/Endpoint`
-  (keeping point-in-time Cloud Monitoring P95, logs, and Admin Activity changes
-  as explicit stubs).
+  (fixtures covering `cloud_run`, `cloud_sql`, `gce`, `dataproc`, and
+  `vertex_ai` across the 3 projects, plus sample CVEs including `CVE-2026-4610`
+  on Cloud Run, `CVE-2026-4305` on GCE, and unfixable `CVE-2026-4507` on Vertex
+  AI) and `GcpCloudAssetDataSource` querying **all 6** asset types including
+  `container.googleapis.com/Cluster` (automatic GKE cluster discovery without
+  kubeconfig) and `run.googleapis.com/Service`.
 
 ### 3. `gke_day2_platform/contacts.py`
 Implement per-project **Google Cloud Essential Contacts v1** resolution
@@ -228,7 +233,7 @@ Implement per-project **Google Cloud Essential Contacts v1** resolution
 Create `common.py`, `__init__.py` (`EVALUATORS_BY_RESOURCE`,
 `evaluate_resource`, `evaluate_snapshots`, `compute_rightsizing_totals`,
 `summarize_assessments`, `PRICING_BASIS = "reference_list_estimate_usd"`), and
-five dedicated service modules exporting `evaluate(snapshot, metrics=None)`:
+six dedicated service modules exporting `evaluate(snapshot, metrics=None)`:
 - Canonical `compute_rightsizing_totals()` in `common.py` (`1.25x` P95 headroom,
   `100m` CPU / `128Mi` RAM floors, skipping `units <= 0`, `cpu_req <= 0`, or
   `mem_req <= 0`, threshold `>= 15%`). Reuse this helper from `gke_tools.py`.
@@ -243,6 +248,11 @@ five dedicated service modules exporting `evaluate(snapshot, metrics=None)`:
     `FINOPS-GKE-003` (1-yr GKE/Compute Flexible CUD when steady `>= 60%` on
     `tier-0`/`tier-1`, emitted as `publish_admin_report`), `FINOPS-GKE-004`
     (Spot node selector for `tier-2`/`non-prod`), `FINOPS-GKE-ALLOC`.
+  - `cloud_run.py`: `FINOPS-RUN-001` (container vCPU/memory rightsizing),
+    `FINOPS-RUN-002` (idle `min_instances >= 2` when CPU P95 `< 35%`),
+    `FINOPS-RUN-003` (`cpu_always_allocated=true` while CPU P95 `< 35%` ->
+    request-based `cpu_idle=true`), `FINOPS-RUN-004` (1-yr Cloud Run CUD),
+    `FINOPS-RUN-ALLOC`.
   - `cloud_sql.py`: `FINOPS-SQL-001` (tier rightsizing), `FINOPS-SQL-002` (CUD
     review), `FINOPS-SQL-003` (non-prod off-hours stop / `ZONAL`),
     `FINOPS-SQL-004` (public IPv4 charge removal), `FINOPS-SQL-ALLOC`.
@@ -284,8 +294,10 @@ read-only GCP scanner connectors:
   `POSTURE-SQL-002` (backups disabled), `POSTURE-SQL-003` (TLS not enforced),
   `POSTURE-GCE-001` (Shielded VM disabled), `POSTURE-GCE-002` (external IP),
   `POSTURE-DP-001` (missing `idle_delete_ttl`), `POSTURE-DP-002` (external node
-  IPs), `POSTURE-VAI-001` (`:latest` serving image tag), `POSTURE-GKE-001`
-  (`:latest` Deployment image tag).
+  IPs), `POSTURE-VAI-001` (`:latest` serving image tag), `POSTURE-RUN-001`
+  (unauthenticated public Cloud Run ingress), `POSTURE-RUN-002` (mutable
+  `:latest` Cloud Run image tag), `POSTURE-RUN-003` (default Compute Engine SA
+  on Cloud Run), and `POSTURE-GKE-001` (`:latest` Deployment image tag).
 - `SecurityScanner` protocol: `PostureBaselineScanner`,
   `GcpSecurityCommandCenterScanner` (`google-cloud-securitycenter>=1.48.0`,
   `SecurityCenterClient().list_findings(parent=f"projects/{project_id}/sources/-", filter='state="ACTIVE"')`),
@@ -300,8 +312,12 @@ read-only GCP scanner connectors:
 ### 6. `gke_day2_platform/smoke_detector.py`
 Implement pure-Python deterministic metric forecasting across all 5 services:
 - `METRIC_THRESHOLDS` defining warning/critical thresholds, units, likely issue,
-  recommendation, remediation action, and verified GCP Monitoring descriptor
-  mappings (`kubernetes.io/container/memory/limit_utilization`,
+  recommendation, remediation action, per-metric `gcp_aligner` (`ALIGN_MEAN`
+  for gauges, `ALIGN_PERCENTILE_95`/`ALIGN_PERCENTILE_99` for Cloud Run
+  `DISTRIBUTION` metrics), and verified GCP Monitoring descriptor mappings
+  (`kubernetes.io/container/memory/limit_utilization`,
+  `run.googleapis.com/container/{memory/utilizations,cpu/utilizations}`,
+  `run.googleapis.com/request_latencies`,
   `cloudsql.googleapis.com/database/{cpu/utilization,disk/utilization,network/connections}`,
   `compute.googleapis.com/instance/cpu/utilization`,
   `dataproc.googleapis.com/cluster/hdfs/storage_utilization`,
@@ -369,8 +385,8 @@ Implement pure-Python deterministic metric forecasting across all 5 services:
 ### 9. `gke_day2_platform/server.py` & `gke_day2_platform/web/`
 - CLI flags: `--mode` (`cli` | `server`), `--autonomy_level` (`L0`–`L3`),
   `--execution_mode` (`dry_run` | `notification_only` | `automatic`),
-  `--scope_type` (`single_project` | `multi_project` | `organization`),
-  `--target_project_ids`, `--organization_id`, `--resource_types`,
+  `--scope_type` (`single_project` | `multi_project` | `folder` | `organization`),
+  `--target_project_ids`, `--folder_id`, `--organization_id`, `--resource_types`,
   `--cluster_mode` (`memory` | `gke`), `--inventory_mode` (`memory` | `gcp`),
   `--contacts_mode` (`memory` | `gcp`), `--security_mode` (`memory` |
   `baseline` | `gcp`), `--telemetry_mode` (`memory` | `gcp`),
@@ -413,14 +429,17 @@ Implement pure-Python deterministic metric forecasting across all 5 services:
   validating `supported_resource_types`, per-action `action_min_level`,
   blast-radius cap `0.20`, confidence `0.85`, GKE resource limits, Tier-0
   approval lock, and `DRY_RUN` / `NOTIFICATION_ONLY` / `EXECUTE` dispositions.
-- `terraform/`: bind read-only viewer roles (`container`, `cloudsql`, `compute`,
+- `terraform/`: do NOT require `gke_cluster_name` or `TARGET_GKE_CLUSTER`;
+  bind read-only viewer roles (`container`, `run`, `cloudsql`, `compute`,
   `dataproc`, `aiplatform`, `cloudasset`, `monitoring`, `logging`,
   `essentialcontacts`, `securitycenter.findingsViewer`,
   `containeranalysis.occurrences.viewer`) on `day2-adk-observer` for the host
-  project, conditionally for extra `target_project_ids` (`multi_project`), and
-  conditionally at the org root plus `roles/resourcemanager.organizationViewer`
-  (`organization`). Set `GOOGLE_GENAI_USE_VERTEXAI = "true"`, validate and pass
-  `scope_type`, `target_project_ids`, `organization_id`, `resource_types`,
+  project, conditionally for extra `target_project_ids` (`multi_project`),
+  conditionally on `folders/${var.folder_id}` plus
+  `roles/resourcemanager.folderViewer` (`folder`), and conditionally at the org
+  root plus `roles/resourcemanager.organizationViewer` (`organization`). Set
+  `GOOGLE_GENAI_USE_VERTEXAI = "true"`, validate and pass `scope_type`,
+  `target_project_ids`, `folder_id`, `organization_id`, `resource_types`,
   `autonomy_level`, `execution_mode`, `cluster_mode`, `inventory_mode`,
   `contacts_mode`, `security_mode`, and `telemetry_mode` to Cloud Run v2, and
   pin the daily Cloud Scheduler audit payload to `execution_mode = "notification_only"`.

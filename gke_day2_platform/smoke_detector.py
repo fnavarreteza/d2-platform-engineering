@@ -45,6 +45,7 @@ class ThresholdSpec:
   gcp_metric_type: str = ''
   gcp_scale: float = 1.0
   gcp_name_label: str = ''
+  gcp_aligner: str = 'ALIGN_MEAN'
 
 
 METRIC_THRESHOLDS: Mapping[tuple[models.ResourceType, str], ThresholdSpec] = (
@@ -84,6 +85,51 @@ METRIC_THRESHOLDS: Mapping[tuple[models.ResourceType, str], ThresholdSpec] = (
                 'scale replicas cautiously via HPA if saturated.'
             ),
             remediation_action='assisted_scale',
+        ),
+        (models.ResourceType.CLOUD_RUN, 'memory_utilization_pct'): ThresholdSpec(
+            warning=80.0,
+            critical=92.0,
+            unit='%',
+            likely_issue='Cloud Run container OOM kill risk from rising memory utilization.',
+            recommendation=(
+                'Inspect request-scoped memory retention and increase container '
+                'memory limit or lower max_instance_request_concurrency via IaC.'
+            ),
+            remediation_action='propose_gitops_pr',
+            gcp_metric_type='run.googleapis.com/container/memory/utilizations',
+            gcp_scale=100.0,
+            gcp_name_label='service_name',
+            gcp_aligner='ALIGN_PERCENTILE_95',
+        ),
+        (models.ResourceType.CLOUD_RUN, 'cpu_utilization_pct'): ThresholdSpec(
+            warning=75.0,
+            critical=90.0,
+            unit='%',
+            likely_issue='Cloud Run container CPU saturation causing request queueing.',
+            recommendation=(
+                'Raise max_instance_count, reduce per-instance concurrency, or '
+                'allocate additional vCPU to the Cloud Run service template.'
+            ),
+            remediation_action='propose_gitops_pr',
+            gcp_metric_type='run.googleapis.com/container/cpu/utilizations',
+            gcp_scale=100.0,
+            gcp_name_label='service_name',
+            gcp_aligner='ALIGN_PERCENTILE_95',
+        ),
+        (models.ResourceType.CLOUD_RUN, 'p99_latency_ms'): ThresholdSpec(
+            warning=400.0,
+            critical=800.0,
+            unit='ms',
+            likely_issue='Cloud Run request latency SLO degradation and cold-start spikes.',
+            recommendation=(
+                'Review upstream timeouts, raise min_instance_count if cold '
+                'starts dominate, or tune container concurrency.'
+            ),
+            remediation_action='assisted_scale',
+            gcp_metric_type='run.googleapis.com/request_latencies',
+            gcp_scale=1.0,
+            gcp_name_label='service_name',
+            gcp_aligner='ALIGN_PERCENTILE_99',
         ),
         (models.ResourceType.CLOUD_SQL, 'connection_utilization_pct'): ThresholdSpec(
             warning=75.0,
@@ -519,15 +565,20 @@ class GcpCloudMonitoringSeriesProvider:
     now = datetime.datetime.now(datetime.timezone.utc)
     start = now - datetime.timedelta(hours=lookback_hours)
     interval = monitoring_v3.TimeInterval(start_time=start, end_time=now)
-    aggregation = monitoring_v3.Aggregation(
-        alignment_period={'seconds': 300},
-        per_series_aligner=monitoring_v3.Aggregation.Aligner.ALIGN_MEAN,
-    )
     client = self._ensure_client()
     collected: list[models.MetricSeries] = []
     for (res_type, metric_name), spec in METRIC_THRESHOLDS.items():
       if res_type not in wanted or not spec.gcp_metric_type:
         continue
+      aligner_enum = getattr(
+          monitoring_v3.Aggregation.Aligner,
+          spec.gcp_aligner,
+          monitoring_v3.Aggregation.Aligner.ALIGN_MEAN,
+      )
+      aggregation = monitoring_v3.Aggregation(
+          alignment_period={'seconds': 300},
+          per_series_aligner=aligner_enum,
+      )
       request = monitoring_v3.ListTimeSeriesRequest(
           name=f'projects/{project_id}',
           filter=f'metric.type = "{spec.gcp_metric_type}"',
@@ -621,6 +672,17 @@ def _default_sample_series() -> tuple[models.MetricSeries, ...]:
           unit='%',
           offset_hours=offsets,
           values=(21.0, 22.0, 21.5, 22.5, 22.0, 21.8, 22.2, 22.0),
+      ),
+      models.MetricSeries(
+          project_id='example-payments-prod',
+          resource_type=models.ResourceType.CLOUD_RUN,
+          location='us-central1',
+          resource_name='billing-webhook-svc',
+          tier=models.ServiceTier.TIER_1,
+          metric_name='memory_utilization_pct',
+          unit='%',
+          offset_hours=offsets,
+          values=(62.0, 64.5, 67.0, 69.5, 72.0, 74.5, 77.0, 79.5),
       ),
       models.MetricSeries(
           project_id='example-payments-prod',

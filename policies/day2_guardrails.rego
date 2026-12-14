@@ -8,6 +8,7 @@ min_auto_confidence := 0.85
 
 supported_resource_types := {
   "gke",
+  "cloud_run",
   "cloud_sql",
   "gce",
   "dataproc",

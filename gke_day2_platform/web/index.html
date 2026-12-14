@@ -10,7 +10,7 @@
   <header class="topbar">
     <div>
       <h1>GCP Day-2 Engineering Platform</h1>
-      <p class="subtitle">Gemini + Google ADK · GKE, Cloud SQL, GCE, Dataproc &amp; Vertex AI · FinOps Foundation · Smoke Detector</p>
+      <p class="subtitle">Gemini + Google ADK · GKE, Cloud Run, Cloud SQL, GCE, Dataproc &amp; Vertex AI · FinOps Foundation · Smoke Detector</p>
     </div>
     <div class="topbar-meta">
       <span id="active-scope-badge" class="badge badge-neutral">scope: --</span>
@@ -89,12 +89,17 @@
               <select id="setting-scope-type">
                 <option value="single_project">Single Project</option>
                 <option value="multi_project">Multiple Projects</option>
+                <option value="folder">Folder</option>
                 <option value="organization">Entire Organization</option>
               </select>
             </label>
             <label id="setting-projects-wrap">
               Target Project IDs (comma-separated)
               <input id="setting-target-projects" type="text" placeholder="example-platform-pilot,example-payments-prod">
+            </label>
+            <label id="setting-folder-wrap" class="hidden">
+              GCP Folder ID
+              <input id="setting-folder-id" type="text" placeholder="987654321098">
             </label>
             <label id="setting-org-wrap" class="hidden">
               GCP Organization ID
@@ -105,6 +110,7 @@
           <fieldset class="check-grid">
             <legend>Enabled GCP Services</legend>
             <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="gke"> GKE</label>
+            <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="cloud_run"> Cloud Run</label>
             <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="cloud_sql"> Cloud SQL</label>
             <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="gce"> GCE</label>
             <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="dataproc"> Dataproc</label>
@@ -128,6 +134,7 @@
               <select id="proc-scope-type">
                 <option value="single_project">Single Project</option>
                 <option value="multi_project">Multiple Projects</option>
+                <option value="folder">Folder</option>
                 <option value="organization">Entire Organization</option>
               </select>
             </label>
@@ -139,6 +146,10 @@
               GCP Project IDs (comma-separated)
               <input id="proc-project-ids" type="text" placeholder="example-platform-pilot,example-payments-prod">
             </label>
+            <label id="proc-folder-wrap" class="hidden">
+              GCP Folder ID
+              <input id="proc-folder-id" type="text" placeholder="987654321098">
+            </label>
             <label id="proc-org-wrap" class="hidden">
               GCP Organization ID
               <input id="proc-org-id" type="text" placeholder="123456789012">
@@ -146,10 +157,6 @@
             <label>
               Location (optional region/zone)
               <input id="proc-location" type="text" placeholder="us-central1">
-            </label>
-            <label>
-              GKE Cluster (optional)
-              <input id="proc-cluster" type="text" placeholder="all project clusters">
             </label>
             <label>
               Workflow
@@ -175,6 +182,7 @@
           <fieldset class="check-grid">
             <legend>Services to Evaluate</legend>
             <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="gke" checked> GKE</label>
+            <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="cloud_run" checked> Cloud Run</label>
             <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="cloud_sql" checked> Cloud SQL</label>
             <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="gce" checked> GCE</label>
             <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="dataproc" checked> Dataproc</label>
@@ -228,6 +236,7 @@
             <select id="finops-filter-service">
               <option value="">All services</option>
               <option value="gke">GKE</option>
+              <option value="cloud_run">Cloud Run</option>
               <option value="cloud_sql">Cloud SQL</option>
               <option value="gce">GCE</option>
               <option value="dataproc">Dataproc</option>
@@ -271,6 +280,7 @@
             <select id="smoke-filter-service">
               <option value="">All services</option>
               <option value="gke">GKE</option>
+              <option value="cloud_run">Cloud Run</option>
               <option value="cloud_sql">Cloud SQL</option>
               <option value="gce">GCE</option>
               <option value="dataproc">Dataproc</option>
@@ -318,6 +328,7 @@
             <select id="report-filter-service">
               <option value="">All services</option>
               <option value="gke">GKE</option>
+              <option value="cloud_run">Cloud Run</option>
               <option value="cloud_sql">Cloud SQL</option>
               <option value="gce">GCE</option>
               <option value="dataproc">Dataproc</option>
@@ -373,6 +384,7 @@
             <select id="result-filter-service">
               <option value="">All services</option>
               <option value="gke">GKE</option>
+              <option value="cloud_run">Cloud Run</option>
               <option value="cloud_sql">Cloud SQL</option>
               <option value="gce">GCE</option>
               <option value="dataproc">Dataproc</option>
@@ -434,6 +446,7 @@
             <select id="rem-filter-service">
               <option value="">All services</option>
               <option value="gke">GKE</option>
+              <option value="cloud_run">Cloud Run</option>
               <option value="cloud_sql">Cloud SQL</option>
               <option value="gce">GCE</option>
               <option value="dataproc">Dataproc</option>

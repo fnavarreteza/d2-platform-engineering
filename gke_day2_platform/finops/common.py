@@ -29,6 +29,7 @@ REQUIRED_ALLOCATION_LABELS: tuple[str, ...] = ('cost-center', 'owner', 'env')
 # relative savings when a live Cloud Billing export is not attached.
 _REFERENCE_MONTHLY_RATES = immutabledict.immutabledict({
     models.ResourceType.GKE: (24.0, 3.2),
+    models.ResourceType.CLOUD_RUN: (46.0, 5.0),
     models.ResourceType.CLOUD_SQL: (30.0, 5.1),
     models.ResourceType.GCE: (22.0, 3.0),
     models.ResourceType.DATAPROC: (29.0, 3.8),
