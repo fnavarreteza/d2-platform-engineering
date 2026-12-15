@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const state = { me: null, projects: [], settings: null };
+  const state = { me: null, projects: [], selectedProjectIds: [], settings: null };
   const $ = (id) => document.getElementById(id);
 
   function el(tag, className, text) {
@@ -183,18 +183,74 @@
     $('users-admin-card').classList.toggle('hidden', !hasRole('admin'));
   }
 
+  function updateProjectChecklistCounts() {
+    const total = state.projects.length;
+    const setSelected = state.selectedProjectIds.length;
+    $('setting-projects-count').textContent = `${setSelected} of ${total} selected`;
+    const procSelected = checkedValues('proc_target_project').length;
+    $('proc-projects-count').textContent = `${procSelected} of ${total} selected`;
+  }
+
+  function renderProjectChecklist(containerId, inputName, selectedSet, filterText = '') {
+    const container = $(containerId);
+    container.replaceChildren();
+    const query = filterText.trim().toLowerCase();
+    const visible = state.projects.filter((p) => !query || p.project_id.toLowerCase().includes(query));
+    if (!visible.length) {
+      container.appendChild(el('span', 'muted', state.projects.length ? 'No projects match filter.' : 'No organization projects loaded.'));
+      updateProjectChecklistCounts();
+      return;
+    }
+    visible.forEach((p) => {
+      const label = document.createElement('label');
+      label.className = 'project-check-item';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.name = inputName;
+      input.value = p.project_id;
+      input.checked = selectedSet.has(p.project_id);
+      input.addEventListener('change', () => {
+        if (inputName === 'setting_target_project') {
+          const next = new Set(state.selectedProjectIds);
+          if (input.checked) {
+            next.add(p.project_id);
+          } else {
+            next.delete(p.project_id);
+          }
+          state.selectedProjectIds = state.projects.map((item) => item.project_id).filter((id) => next.has(id));
+          const scopeEl = $('setting-scope-type');
+          if (!input.checked && (scopeEl.value === 'organization' || scopeEl.value === 'folder')) {
+            scopeEl.value = state.selectedProjectIds.length === 1 ? 'single_project' : 'multi_project';
+            toggleSettingsScopeInputs();
+          } else if (state.selectedProjectIds.length > 1 && scopeEl.value === 'single_project') {
+            scopeEl.value = 'multi_project';
+            toggleSettingsScopeInputs();
+          }
+        }
+        updateProjectChecklistCounts();
+      });
+      const code = el('code', '', p.project_id);
+      label.append(input, code);
+      container.appendChild(label);
+    });
+    updateProjectChecklistCounts();
+  }
+
   function populateProjectSelects() {
-    const targets = [$('proc-project'), $('contacts-project')];
+    const targets = [$('setting-project'), $('proc-project'), $('contacts-project')];
+    const desiredDefault = state.settings ? state.settings.default_project_id : '';
     targets.forEach((select) => {
-      const prev = select.value;
+      const prev = select.value || (select.id === 'setting-project' ? desiredDefault : '');
       select.replaceChildren();
-      state.projects.forEach((p) => {
+      const ids = state.projects.map((p) => p.project_id);
+      if (prev && !ids.includes(prev)) ids.unshift(prev);
+      ids.forEach((pid) => {
         const opt = document.createElement('option');
-        opt.value = p.project_id;
-        opt.textContent = p.project_id;
+        opt.value = pid;
+        opt.textContent = pid;
         select.appendChild(opt);
       });
-      if (prev && state.projects.some((p) => p.project_id === prev)) select.value = prev;
+      if (prev) select.value = prev;
     });
 
     const filter = $('report-filter-project');
@@ -207,6 +263,26 @@
       filter.appendChild(opt);
     });
     filter.value = prevFilter;
+
+    const selectedSet = new Set(state.selectedProjectIds);
+    renderProjectChecklist('setting-project-checklist', 'setting_target_project', selectedSet, $('setting-project-search').value);
+    renderProjectChecklist('proc-project-checklist', 'proc_target_project', selectedSet);
+  }
+
+  async function loadOrgProjects(orgId) {
+    const trimmed = (orgId || '').trim();
+    const qs = trimmed ? `?organization_id=${encodeURIComponent(trimmed)}` : '';
+    const data = await api(`/v1/projects${qs}`);
+    state.projects = data.projects || [];
+    state.selectedProjectIds = (data.selected_project_ids && data.selected_project_ids.length)
+      ? data.selected_project_ids
+      : state.projects.filter((p) => p.selected).map((p) => p.project_id);
+    if (!state.selectedProjectIds.length && state.settings && state.settings.target_project_ids) {
+      state.selectedProjectIds = state.settings.target_project_ids;
+    }
+    $('kpi-projects').textContent = String(state.projects.length);
+    populateProjectSelects();
+    return data;
   }
 
   function checkedValues(name) {
@@ -222,9 +298,14 @@
 
   function toggleSettingsScopeInputs() {
     const scope = $('setting-scope-type').value;
-    $('setting-projects-wrap').classList.toggle('hidden', scope === 'folder' || scope === 'organization');
     $('setting-folder-wrap').classList.toggle('hidden', scope !== 'folder');
-    $('setting-org-wrap').classList.toggle('hidden', scope !== 'organization');
+    if (scope === 'organization') {
+      $('setting-projects-hint').textContent = 'Entire Organization scope evaluates every active project in the organization. Uncheck any project below to switch to Selected Projects scope.';
+    } else if (scope === 'folder') {
+      $('setting-projects-hint').textContent = 'Folder scope evaluates every active project in the folder above. Uncheck any project below to switch to Selected Projects scope.';
+    } else {
+      $('setting-projects-hint').textContent = 'Select the organization projects you want this solution to monitor and evaluate.';
+    }
   }
 
   function toggleProcessScopeInputs() {
@@ -241,8 +322,7 @@
       return { scope_type: scopeType, project_ids: [$('proc-project').value].filter(Boolean), folder_id: '', organization_id: '' };
     }
     if (scopeType === 'multi_project') {
-      const ids = $('proc-project-ids').value.split(',').map((s) => s.trim()).filter(Boolean);
-      return { scope_type: scopeType, project_ids: ids, folder_id: '', organization_id: '' };
+      return { scope_type: scopeType, project_ids: checkedValues('proc_target_project'), folder_id: '', organization_id: '' };
     }
     if (scopeType === 'folder') {
       return { scope_type: scopeType, project_ids: [], folder_id: $('proc-folder-id').value.trim(), organization_id: '' };
@@ -254,7 +334,9 @@
     state.settings = settings;
     $('active-scope-badge').textContent = settings.scope_type === 'organization'
       ? `scope: org/${settings.organization_id}`
-      : (settings.scope_type === 'folder' ? `scope: folder/${settings.folder_id}` : `scope: ${settings.scope_type}`);
+      : (settings.scope_type === 'folder'
+        ? `scope: folder/${settings.folder_id}`
+        : `scope: ${settings.scope_type} (${(settings.target_project_ids || []).length})`);
     $('active-mode-badge').textContent = `mode: ${settings.execution_mode}`;
     $('active-mode-badge').className = modeBadgeClass(settings.execution_mode);
     $('active-level-badge').textContent = `level: ${settings.autonomy_level}`;
@@ -265,21 +347,25 @@
     $('setting-level').value = settings.autonomy_level;
     $('setting-confidence').value = settings.min_confidence;
     $('setting-blast-radius').value = settings.max_blast_radius_ratio;
-    $('setting-project').value = settings.default_project_id;
     $('setting-scope-type').value = settings.scope_type;
-    $('setting-target-projects').value = (settings.target_project_ids || []).join(',');
     $('setting-folder-id').value = settings.folder_id || '';
     $('setting-org-id').value = settings.organization_id || '';
     setCheckedValues('setting_resource_type', settings.enabled_resource_types);
     toggleSettingsScopeInputs();
+    if (settings.scope_type === 'single_project' || settings.scope_type === 'multi_project') {
+      state.selectedProjectIds = settings.target_project_ids || [];
+    } else if (state.projects.length) {
+      state.selectedProjectIds = state.projects.map((p) => p.project_id);
+    }
+    if (state.projects.length) {
+      populateProjectSelects();
+    }
+    $('setting-project').value = settings.default_project_id;
     if (!$('proc-folder-id').value && settings.folder_id) {
       $('proc-folder-id').value = settings.folder_id;
     }
     if (!$('proc-org-id').value && settings.organization_id) {
       $('proc-org-id').value = settings.organization_id;
-    }
-    if (!$('proc-project-ids').value && settings.target_project_ids) {
-      $('proc-project-ids').value = settings.target_project_ids.join(',');
     }
   }
 
@@ -676,9 +762,10 @@
 
   async function refreshAll() {
     const [settings, projects] = await Promise.all([api('/v1/settings'), api('/v1/projects')]);
-    renderSettings(settings);
-    state.projects = projects.projects;
+    state.projects = projects.projects || [];
+    state.selectedProjectIds = projects.selected_project_ids || [];
     $('kpi-projects').textContent = String(state.projects.length);
+    renderSettings(settings);
     populateProjectSelects();
     await Promise.all([loadProcesses(), loadFinops(), loadSmokeDetector(), loadReports(), loadResults(), loadAudit(), loadRemediations(), loadContacts(), loadUsers()]);
   }
@@ -693,7 +780,59 @@
       });
     });
 
-    $('setting-scope-type').addEventListener('change', toggleSettingsScopeInputs);
+    $('setting-scope-type').addEventListener('change', () => {
+      toggleSettingsScopeInputs();
+      if ($('setting-scope-type').value === 'organization' || $('setting-scope-type').value === 'folder') {
+        state.selectedProjectIds = state.projects.map((p) => p.project_id);
+        renderProjectChecklist('setting-project-checklist', 'setting_target_project', new Set(state.selectedProjectIds), $('setting-project-search').value);
+      }
+    });
+    $('setting-load-org-projects-btn').addEventListener('click', async () => {
+      const orgId = $('setting-org-id').value.trim();
+      try {
+        const data = await loadOrgProjects(orgId);
+        showBanner(`Loaded ${data.projects.length} project(s)${data.organization_id ? ` from organization ${data.organization_id}` : ''}.`);
+      } catch (err) {
+        showBanner(err.message, true);
+      }
+    });
+    $('setting-project-search').addEventListener('input', () => {
+      renderProjectChecklist('setting-project-checklist', 'setting_target_project', new Set(state.selectedProjectIds), $('setting-project-search').value);
+    });
+    $('setting-projects-all-btn').addEventListener('click', () => {
+      const next = new Set(state.selectedProjectIds);
+      document.querySelectorAll('input[name="setting_target_project"]').forEach((n) => {
+        n.checked = true;
+        next.add(n.value);
+      });
+      state.selectedProjectIds = state.projects.map((p) => p.project_id).filter((id) => next.has(id));
+      if ($('setting-scope-type').value === 'single_project' && state.selectedProjectIds.length > 1) {
+        $('setting-scope-type').value = 'multi_project';
+        toggleSettingsScopeInputs();
+      }
+      updateProjectChecklistCounts();
+    });
+    $('setting-projects-clear-btn').addEventListener('click', () => {
+      const next = new Set(state.selectedProjectIds);
+      document.querySelectorAll('input[name="setting_target_project"]').forEach((n) => {
+        n.checked = false;
+        next.delete(n.value);
+      });
+      state.selectedProjectIds = state.projects.map((p) => p.project_id).filter((id) => next.has(id));
+      if ($('setting-scope-type').value === 'organization' || $('setting-scope-type').value === 'folder') {
+        $('setting-scope-type').value = 'multi_project';
+        toggleSettingsScopeInputs();
+      }
+      updateProjectChecklistCounts();
+    });
+    $('proc-projects-all-btn').addEventListener('click', () => {
+      document.querySelectorAll('input[name="proc_target_project"]').forEach((n) => { n.checked = true; });
+      updateProjectChecklistCounts();
+    });
+    $('proc-projects-clear-btn').addEventListener('click', () => {
+      document.querySelectorAll('input[name="proc_target_project"]').forEach((n) => { n.checked = false; });
+      updateProjectChecklistCounts();
+    });
     $('proc-scope-type').addEventListener('change', toggleProcessScopeInputs);
     $('proc-preview-scope-btn').addEventListener('click', async () => {
       const scope = readProcessScopePayload();
@@ -752,7 +891,21 @@
     $('settings-form').addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const checked = document.querySelector('input[name="execution_mode"]:checked');
-      const targetIds = $('setting-target-projects').value.split(',').map((s) => s.trim()).filter(Boolean);
+      let scopeType = $('setting-scope-type').value;
+      let targetIds = state.selectedProjectIds.slice();
+      const defaultProject = $('setting-project').value.trim();
+      if (scopeType === 'single_project') {
+        if (targetIds.length > 1) {
+          scopeType = 'multi_project';
+          $('setting-scope-type').value = scopeType;
+          toggleSettingsScopeInputs();
+        } else if (targetIds.length === 0 && defaultProject) {
+          targetIds = [defaultProject];
+        }
+      } else if (scopeType === 'multi_project' && targetIds.length === 0) {
+        showBanner('Select at least one project checkbox to include in the solution.', true);
+        return;
+      }
       const services = checkedValues('setting_resource_type');
       try {
         const updated = await api('/v1/settings', {
@@ -762,8 +915,8 @@
             autonomy_level: $('setting-level').value,
             min_confidence: Number($('setting-confidence').value),
             max_blast_radius_ratio: Number($('setting-blast-radius').value),
-            default_project_id: $('setting-project').value.trim(),
-            scope_type: $('setting-scope-type').value,
+            default_project_id: defaultProject || (targetIds[0] || ''),
+            scope_type: scopeType,
             target_project_ids: targetIds,
             folder_id: $('setting-folder-id').value.trim(),
             organization_id: $('setting-org-id').value.trim(),
@@ -771,7 +924,7 @@
           }),
         });
         renderSettings(updated);
-        showBanner(`Saved setup: scope=${updated.scope_type}, level=${updated.autonomy_level}, mode=${updated.execution_mode}.`);
+        showBanner(`Saved setup: scope=${updated.scope_type} (${updated.target_project_ids.length} selected), level=${updated.autonomy_level}, mode=${updated.execution_mode}.`);
         await Promise.all([loadAudit(), loadFinops(), loadSmokeDetector()]);
       } catch (err) {
         showBanner(err.message, true);

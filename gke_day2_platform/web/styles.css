@@ -229,3 +229,57 @@ th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; color: 
   height: 28px;
   display: block;
 }
+
+.project-picker {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.project-picker-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.picker-org-input {
+  min-width: 190px;
+}
+
+.picker-search {
+  min-width: 170px;
+  flex: 1 1 170px;
+}
+
+.project-checklist {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+  max-height: 190px;
+  overflow-y: auto;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.project-check-item {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.project-check-item code {
+  font-size: 12px;
+  word-break: break-all;
+}

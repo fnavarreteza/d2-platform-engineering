@@ -1,4 +1,4 @@
-# Solution & Modules Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.6.0`)
+# Solution & Modules Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.7.0`)
 
 This document explains **why** the platform exists, **how** its layers fit together, and the exact **purpose, inputs, outputs, GCP integrations, and extension seams** of every module and file in the repository.
 
@@ -81,7 +81,7 @@ Each external GCP dependency is isolated behind a Python `Protocol` so teams can
 | `gke_day2_platform/__init__.py` | Core package | Marks `gke_day2_platform` as an importable Python package. |
 | `gke_day2_platform/models.py` | Core contracts | Single source of truth for enums, frozen dataclasses, and JSON-serializable `TypedDict` payloads. |
 | `gke_day2_platform/store.py` | Persistence | `PlatformStateStore` protocol and `InMemoryStateStore` holding users, runs, findings, reports, and remediations. |
-| `gke_day2_platform/cloud_resources.py` | Discovery | Expands `single_project` / `multi_project` / `organization` scope and reads unified snapshots via Cloud Asset Inventory v1 (or memory fixtures). |
+| `gke_day2_platform/cloud_resources.py` | Discovery | Expands `single_project` / `multi_project` / `folder` / `organization` scope and reads unified snapshots across all 6 services via Cloud Asset Inventory v1 (or memory fixtures). |
 | `gke_day2_platform/contacts.py` | Audience routing | Resolves verified, inherited per-project recipients from Essential Contacts API v1 plus local manual overrides. |
 | `gke_day2_platform/finops/__init__.py` | FinOps package | Registry (`EVALUATORS_BY_RESOURCE`) dispatching each snapshot to its dedicated service evaluator and re-exporting shared helpers. |
 | `gke_day2_platform/finops/common.py` | FinOps shared | Canonical FinOps Foundation domain/capability constants, `1.25x` P95 rightsizing math, reference USD cost estimators, double-count savings cap, and shared builders (allocation, rightsizing, CUD, Spot). |
@@ -101,9 +101,9 @@ Each external GCP dependency is isolated behind a Python `Protocol` so teams can
 | `gke_day2_platform/web/styles.css` | Web console | Minimal responsive styling for KPI cards, tables, mode/status badges, capability pill rows, and inline SVG sparklines. |
 | `gke_day2_platform/web/app.js` | Web console | Vanilla JS API client constructing all DOM nodes with `document.createElement` / `textContent` and `createElementNS` (never `innerHTML` for API data). |
 | `policies/day2_guardrails.rego` | Policy as Code | OPA v1 Rego policy mirroring `guardrails.py` (supported resource types, per-action autonomy tier, blast radius, Tier-0 lock, and 3-mode dispositions). |
-| `terraform/main.tf` | IaC | Provisions Artifact Registry, `day2-adk-observer` SA with conditional project/multi-project/folder/org least-privilege IAM (including `roles/run.viewer`), Pub/Sub topics & push subscription, internal-only Cloud Run v2 runtime (no GKE cluster variable required), `day2-adk-invoker` SA, and daily `notification_only` Cloud Scheduler job. |
+| `terraform/main.tf` | IaC | Provisions Artifact Registry, **three dedicated user-managed SAs** (`day2-adk-builder` for Cloud Build with zero default Compute SA usage, `day2-adk-observer` with conditional project/multi-project/folder/org least-privilege IAM, and `day2-adk-invoker` for Pub/Sub & Scheduler), Pub/Sub topics & push subscription, internal-only Cloud Run v2 runtime (no GKE cluster variable required), and daily `notification_only` Cloud Scheduler job. |
 | `terraform/variables.tf` | IaC | Input variables and validation blocks (`scope_type`, `resource_types`, `autonomy_level`, `execution_mode`, `cluster_mode`, `inventory_mode`, `contacts_mode`, `security_mode`, `telemetry_mode`, etc.). |
-| `terraform/outputs.tf` | IaC | Exports `runtime_url`, `observer_service_account`, `events_topic`, and `admin_reports_topic`. |
+| `terraform/outputs.tf` | IaC | Exports `runtime_url`, `builder_service_account`, `builder_service_account_resource`, `observer_service_account`, `events_topic`, and `admin_reports_topic`. |
 | `terraform/terraform.tfvars.example` | IaC example | Starting variable file configured for a safe `single_project` + `L0` + `dry_run` + `memory` first deploy. |
 | `pipelines/Dockerfile` | Container build | Slim Python 3.12 container copying `requirements.txt` and the full `gke_day2_platform/` package, launching `python -m gke_day2_platform.server`. |
 | `pipelines/cloudbuild-build.yaml` | CI/CD build | Initial pipeline (OPA check + Docker build + Artifact Registry push) used before full `terraform apply` to prevent Cloud Run `Error 409` conflicts. |
@@ -117,7 +117,7 @@ Each external GCP dependency is isolated behind a Python `Protocol` so teams can
 | `.dockerignore` | Container hygiene | Keeps local state, tests, docs, and Terraform files out of the Docker build context. |
 | `.gitignore` | VCS hygiene | Prevents committing secrets/local state (`terraform.tfvars`, `*.tfstate`, `tfplan`, `.venv/`, `__pycache__/`). |
 | `README.md` | Documentation | Repository landing page with quick overview and documentation links. |
-| `PROMPT.md` | Documentation | Self-contained verbatim build prompt to recreate the full `v0.5.0` platform from scratch. |
+| `PROMPT.md` | Documentation | Self-contained verbatim build prompt to recreate the full `v0.7.0` platform from scratch. |
 | `SPEC.md` | Documentation | Technical specification covering architecture, formulas, rule tables, REST/RBAC contracts, rollout plan, KPIs, and production hardening backlog. |
 | `DEPLOYMENT_GUIDE.md` | Documentation | Step-by-step bootstrap order, IAM setup, Terraform & Cloud Build commands, CLI flag reference, kill switch, troubleshooting, and teardown. |
 | `MODULES_GUIDE.md` | Documentation | This file—solution purpose, module-by-module guide, data flows, and extension seams. |
@@ -245,7 +245,7 @@ Each supported service has its own evaluator exporting `evaluate(snapshot, metri
 
 #### `gke_day2_platform/server.py` & `gke_day2_platform/web/`
 - **Purpose:** Hosts the single-command CLI (`--mode=cli`) and Cloud Run FastAPI service (`--mode=server`). Enforces fail-closed identity header parsing (`X-Goog-Authenticated-User-Email`, with optional local-only `--dev_user_email`), role checks (`viewer`, `operator`, `admin`), per-project authorization, global `dry_run` locks (`HTTP 409` on live resend/execute), Pydantic request validation, deterministic workflows (`full_audit`, `sre_triage`, `smoke_detector`, `drift_check`, `finops`, `secops`), and static asset routes for `web/{index.html,styles.css,app.js}`.
-- **Web Console Tabs (7):** **Overview & Setup**, **Processes**, **FinOps (Foundation)**, **Smoke Detector** (with horizon selector and SVG sparklines), **Reports & Results**, **Remediations**, and **Users & Essential Contacts**.
+- **Web Console Tabs (7):** **Overview & Setup** (featuring the **Organization Projects Included in Solution** picker with **Load Org Projects**, search filter, Select All/Clear, and checkboxes backed by `GET /v1/projects?organization_id=...`), **Processes** (with project checkboxes for multi-project runs), **FinOps (Foundation)**, **Smoke Detector** (with horizon selector and SVG sparklines), **Reports & Results**, **Remediations**, and **Users & Essential Contacts**.
 
 ---
 
@@ -261,7 +261,7 @@ Each supported service has its own evaluator exporting `evaluate(snapshot, metri
 
 ## 6. MVP Boundaries & Production Extension Seams
 
-| Boundary | Current `v0.5.0` Behavior | Where to Plug In Production Logic |
+| Boundary | Current `v0.7.0` Behavior | Where to Plug In Production Logic |
 | :--- | :--- | :--- |
 | Console/API persistence | Process memory (`InMemoryStateStore` & `_OverrideMixin`). | Implement `PlatformStateStore` (`store.py`) on Cloud SQL or Firestore. |
 | Browser & service-account auth | Reads `X-Goog-Authenticated-User-Email` (assumes trusted IAP proxy). | Verify `X-Goog-IAP-JWT-Assertion` and Google OIDC JWT signatures in `server.py`. |

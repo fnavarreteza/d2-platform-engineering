@@ -17,7 +17,7 @@ substitutions:
   _CONTACTS_MODE: gcp
   _SECURITY_MODE: memory
   _TELEMETRY_MODE: memory
-  _IMAGE_TAG: v0.6.0
+  _IMAGE_TAG: v0.7.0
 
 options:
   logging: CLOUD_LOGGING_ONLY

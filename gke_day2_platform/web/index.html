@@ -81,31 +81,40 @@
               <input id="setting-blast-radius" type="number" step="0.01" min="0.01" max="1" required>
             </label>
             <label>
-              Default GCP Project ID
-              <input id="setting-project" type="text" required>
+              Default GCP Project
+              <select id="setting-project" required></select>
             </label>
             <label>
               Default Scope
               <select id="setting-scope-type">
                 <option value="single_project">Single Project</option>
-                <option value="multi_project">Multiple Projects</option>
+                <option value="multi_project">Selected Projects (Checkboxes)</option>
                 <option value="folder">Folder</option>
                 <option value="organization">Entire Organization</option>
               </select>
-            </label>
-            <label id="setting-projects-wrap">
-              Target Project IDs (comma-separated)
-              <input id="setting-target-projects" type="text" placeholder="example-platform-pilot,example-payments-prod">
             </label>
             <label id="setting-folder-wrap" class="hidden">
               GCP Folder ID
               <input id="setting-folder-id" type="text" placeholder="987654321098">
             </label>
-            <label id="setting-org-wrap" class="hidden">
-              GCP Organization ID
-              <input id="setting-org-id" type="text" placeholder="123456789012">
-            </label>
           </div>
+
+          <fieldset class="project-picker">
+            <legend>Organization Projects Included in Solution</legend>
+            <div class="project-picker-toolbar">
+              <label class="picker-org-input">
+                GCP Organization ID
+                <input id="setting-org-id" type="text" placeholder="123456789012">
+              </label>
+              <button id="setting-load-org-projects-btn" type="button" class="btn">Load Org Projects</button>
+              <input id="setting-project-search" type="search" class="picker-search" placeholder="Filter projects..." aria-label="Filter organization projects">
+              <button id="setting-projects-all-btn" type="button" class="btn">Select All</button>
+              <button id="setting-projects-clear-btn" type="button" class="btn">Clear</button>
+              <span id="setting-projects-count" class="badge badge-neutral">0 selected</span>
+            </div>
+            <p id="setting-projects-hint" class="muted">Select the organization projects you want this solution to monitor and evaluate. Unchecking a project automatically uses Selected Projects scope.</p>
+            <div id="setting-project-checklist" class="project-checklist" role="group" aria-label="Organization project selection"></div>
+          </fieldset>
 
           <fieldset class="check-grid">
             <legend>Enabled GCP Services</legend>
@@ -133,7 +142,7 @@
               Evaluation Scope
               <select id="proc-scope-type">
                 <option value="single_project">Single Project</option>
-                <option value="multi_project">Multiple Projects</option>
+                <option value="multi_project">Selected Projects (Checkboxes)</option>
                 <option value="folder">Folder</option>
                 <option value="organization">Entire Organization</option>
               </select>
@@ -141,10 +150,6 @@
             <label id="proc-single-wrap">
               GCP Project
               <select id="proc-project"></select>
-            </label>
-            <label id="proc-multi-wrap" class="hidden">
-              GCP Project IDs (comma-separated)
-              <input id="proc-project-ids" type="text" placeholder="example-platform-pilot,example-payments-prod">
             </label>
             <label id="proc-folder-wrap" class="hidden">
               GCP Folder ID
@@ -179,6 +184,15 @@
               </select>
             </label>
           </div>
+          <fieldset id="proc-multi-wrap" class="project-picker hidden">
+            <legend>Projects to Evaluate in This Run</legend>
+            <div class="project-picker-toolbar">
+              <button id="proc-projects-all-btn" type="button" class="btn">Select All</button>
+              <button id="proc-projects-clear-btn" type="button" class="btn">Clear</button>
+              <span id="proc-projects-count" class="badge badge-neutral">0 selected</span>
+            </div>
+            <div id="proc-project-checklist" class="project-checklist" role="group" aria-label="Process target project selection"></div>
+          </fieldset>
           <fieldset class="check-grid">
             <legend>Services to Evaluate</legend>
             <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="gke" checked> GKE</label>

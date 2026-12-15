@@ -56,6 +56,13 @@ locals {
   ])) : toset([])
 
   effective_target_projects = length(var.target_project_ids) > 0 ? var.target_project_ids : [var.project_id]
+
+  builder_roles = toset([
+    "roles/logging.logWriter",
+    "roles/storage.objectViewer",
+    "roles/artifactregistry.writer",
+    "roles/run.admin",
+  ])
 }
 
 # 1. Artifact Registry for the Day-2 ADK platform image
@@ -98,6 +105,25 @@ resource "google_organization_iam_member" "org_observer_roles" {
   org_id   = var.organization_id
   role     = each.value
   member   = "serviceAccount:${google_service_account.day2_observer.email}"
+}
+
+# 2b. Dedicated least-privilege Cloud Build SA (avoids default Compute SA)
+resource "google_service_account" "day2_builder" {
+  account_id   = "day2-adk-builder"
+  display_name = "GCP Day-2 Cloud Build Service Account"
+}
+
+resource "google_project_iam_member" "builder_roles" {
+  for_each = local.builder_roles
+  project  = var.project_id
+  role     = each.value
+  member   = "serviceAccount:${google_service_account.day2_builder.email}"
+}
+
+resource "google_service_account_iam_member" "builder_act_as_observer" {
+  service_account_id = google_service_account.day2_observer.name
+  role               = "roles/iam.serviceAccountUser"
+  member             = "serviceAccount:${google_service_account.day2_builder.email}"
 }
 
 # 3. Pub/Sub topics for Day-2 triggers and per-project Essential Contacts reports

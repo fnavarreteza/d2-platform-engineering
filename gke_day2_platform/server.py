@@ -1252,25 +1252,104 @@ def build_fastapi_app(
     }
 
   @api.get('/v1/projects')
-  def list_projects(request: fastapi.Request) -> dict[str, object]:
+  def list_projects(
+      request: fastapi.Request,
+      organization_id: str = '',
+      folder_id: str = '',
+  ) -> dict[str, object]:
     user = require_user(request, _ALL_ROLES)
     cluster_map: dict[str, tuple[str, ...]] = {}
     if isinstance(toolset.data_source, gke_tools.InMemoryClusterDataSource):
       cluster_map = toolset.data_source.list_project_clusters()
-    all_ids = sorted(
-        set(toolset.scope_resolver.list_available_projects())
-        | set(toolset.contacts_resolver.list_projects())
-        | set(scope_cfg.target_project_ids)
-        | set(cluster_map)
-        | {toolset.default_project_id}
-    )
+
+    norm_org = cloud_resources.normalize_organization_id(organization_id)
+    norm_folder = cloud_resources.normalize_folder_id(folder_id)
+
+    if norm_org:
+      try:
+        discovered = toolset.scope_resolver.resolve_projects(
+            models.EvaluationScope(
+                scope_type=models.ScopeType.ORGANIZATION,
+                organization_id=norm_org,
+            )
+        )
+      except ValueError as exc:
+        raise fastapi.HTTPException(status_code=422, detail=str(exc)) from exc
+      all_ids = sorted(discovered)
+    elif norm_folder:
+      try:
+        discovered = toolset.scope_resolver.resolve_projects(
+            models.EvaluationScope(
+                scope_type=models.ScopeType.FOLDER,
+                folder_id=norm_folder,
+            )
+        )
+      except ValueError as exc:
+        raise fastapi.HTTPException(status_code=422, detail=str(exc)) from exc
+      all_ids = sorted(discovered)
+    else:
+      org_discovered: tuple[str, ...] = ()
+      if scope_cfg.organization_id:
+        try:
+          org_discovered = toolset.scope_resolver.resolve_projects(
+              models.EvaluationScope(
+                  scope_type=models.ScopeType.ORGANIZATION,
+                  organization_id=scope_cfg.organization_id,
+              )
+          )
+        except ValueError:
+          org_discovered = ()
+      all_ids = sorted(
+          set(org_discovered)
+          | set(toolset.scope_resolver.list_available_projects())
+          | set(toolset.contacts_resolver.list_projects())
+          | set(scope_cfg.target_project_ids)
+          | set(cluster_map)
+          | {toolset.default_project_id}
+      )
+
     if user.role != models.UserRole.ADMIN and user.assigned_projects:
       all_ids = [p for p in all_ids if p in user.assigned_projects]
+
+    if scope_cfg.scope_type in (
+        models.ScopeType.SINGLE_PROJECT,
+        models.ScopeType.MULTI_PROJECT,
+    ):
+      selected_set = set(scope_cfg.target_project_ids)
+    else:
+      try:
+        active_in_scope = toolset.scope_resolver.resolve_projects(
+            models.EvaluationScope(
+                scope_type=scope_cfg.scope_type,
+                folder_id=(
+                    scope_cfg.folder_id
+                    if scope_cfg.scope_type == models.ScopeType.FOLDER
+                    else ''
+                ),
+                organization_id=(
+                    scope_cfg.organization_id
+                    if scope_cfg.scope_type == models.ScopeType.ORGANIZATION
+                    else ''
+                ),
+            )
+        )
+        selected_set = set(active_in_scope)
+      except ValueError:
+        selected_set = set(all_ids)
+
     return {
+        'organization_id': norm_org or scope_cfg.organization_id,
+        'folder_id': norm_folder or scope_cfg.folder_id,
+        'scope_type': scope_cfg.scope_type.value,
+        'selected_project_ids': [pid for pid in all_ids if pid in selected_set],
         'projects': [
-            {'project_id': pid, 'clusters': list(cluster_map.get(pid, ()))}
+            {
+                'project_id': pid,
+                'clusters': list(cluster_map.get(pid, ())),
+                'selected': pid in selected_set,
+            }
             for pid in all_ids
-        ]
+        ],
     }
 
   @api.get('/v1/resources')

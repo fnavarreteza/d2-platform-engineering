@@ -8,6 +8,16 @@ output "observer_service_account" {
   value       = google_service_account.day2_observer.email
 }
 
+output "builder_service_account" {
+  description = "Dedicated Cloud Build Service Account email (replaces default Compute SA)."
+  value       = google_service_account.day2_builder.email
+}
+
+output "builder_service_account_resource" {
+  description = "Full resource name passed to gcloud builds submit --service-account."
+  value       = google_service_account.day2_builder.name
+}
+
 output "events_topic" {
   description = "Pub/Sub topic receiving GKE SLO, FinOps, and CVE triggers."
   value       = google_pubsub_topic.day2_events.id

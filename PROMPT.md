@@ -1,13 +1,13 @@
 # Build Prompt: Multi-Service GCP Day-2 Agentic Engineering Platform (Gemini + Google ADK)
 
-Use the consolidated prompt below verbatim (replacing the bracketed placeholders in **Target Defaults**) with Gemini or an AI coding agent to recreate the complete, standalone **GCP Day-2 Agentic Engineering Platform** (`v0.6.0`), covering **single-project, multi-project, folder, or full Google Cloud organization** scopes, **GKE, Cloud Run, Cloud SQL, GCE, Dataproc, and Vertex AI** (discovered automatically with **no GKE cluster required at deploy time**), **per-service FinOps Foundation assessment modules**, a **predictive Smoke Detector forecasting engine**, **CVE analysis and deterministic security posture baselines**, per-project **Google Cloud Essential Contacts** report delivery, **three canonical operating modes** (`dry_run`, `notification_only`, `automatic`), the **7-tab role-gated management web console**, Terraform, Cloud Build, OPA policy, tests, and docs (see `MODULES_GUIDE.md` for an onboarding walkthrough of every file).
+Use the consolidated prompt below verbatim (replacing the bracketed placeholders in **Target Defaults**) with Gemini or an AI coding agent to recreate the complete, standalone **GCP Day-2 Agentic Engineering Platform** (`v0.7.0`), covering **single-project, multi-project, folder, or full Google Cloud organization** scopes (with an interactive **organization project selector and checkboxes** in the UI), **GKE, Cloud Run, Cloud SQL, GCE, Dataproc, and Vertex AI** (discovered automatically with **no GKE cluster required at deploy time**), **zero default service accounts** (dedicated `day2-adk-builder`, `day2-adk-observer`, and `day2-adk-invoker` SAs), **per-service FinOps Foundation assessment modules**, a **predictive Smoke Detector forecasting engine**, **CVE analysis and deterministic security posture baselines**, per-project **Google Cloud Essential Contacts** report delivery, **three canonical operating modes** (`dry_run`, `notification_only`, `automatic`), the **7-tab role-gated management web console**, Terraform, Cloud Build, OPA policy, tests, and docs (see `MODULES_GUIDE.md` for an onboarding walkthrough of every file).
 
 ---
 
 ```text
 You are a Staff Platform Engineer and AI Systems Architect. Build a standalone,
 brownfield-first **Multi-Service GCP Day-2 Agentic Engineering Platform**
-(`v0.6.0`, retaining package name `gke_day2_platform` for repository continuity)
+(`v0.7.0`, retaining package name `gke_day2_platform` for repository continuity)
 using **Python 3.12**, **Gemini**, **Google Agent Development Kit (ADK)**,
 **Google Cloud Asset Inventory v1**, **Google Cloud Essential Contacts v1**,
 **Security Command Center v1**, **Artifact Analysis (Grafeas)**, **Google Cloud
@@ -399,8 +399,11 @@ Implement pure-Python deterministic metric forecasting across all 5 services:
   `operator` / `admin`), and non-admin `assigned_projects`.
 - REST endpoints: `GET /`, `/static/styles.css`, `/static/app.js`,
   `GET /healthz`, `GET /v1/me`, `GET/PATCH /v1/settings`,
-  `GET /v1/scope/preview`, `GET /v1/projects`, `GET /v1/resources`,
-  `GET /v1/security/summary`, `GET /v1/finops/summary`,
+  `GET /v1/scope/preview`,
+  `GET /v1/projects` (accepting optional `?organization_id=&folder_id=` to
+  discover active org/folder projects and return `selected_project_ids` plus
+  per-project `selected` booleans, enforcing non-admin `assigned_projects`),
+  `GET /v1/resources`, `GET /v1/security/summary`, `GET /v1/finops/summary`,
   `GET /v1/smoke-detector/forecast`,
   `GET/POST /v1/projects/{project_id}/contacts`,
   `DELETE /v1/projects/{project_id}/contacts/{email}`,
@@ -415,29 +418,40 @@ Implement pure-Python deterministic metric forecasting across all 5 services:
   `PATCH/DELETE /v1/users/{id}` (HTTP 409 on self-delete), `POST /v1/day2/run`.
 - Zero-CDN 7-tab static console using safe DOM APIs (`createElement`,
   `textContent`, and `createElementNS` for inline SVG sparklines—never
-  `innerHTML` with API data): **Overview & Setup**, **Processes** (with target
-  project preview), **FinOps (Foundation)** (reference cost/savings KPIs,
-  allocation compliance %, capability chips, service filter, Run & Dispatch),
-  **Smoke Detector** (imminent/warning/watch/monitored KPIs, horizon selector,
-  include-healthy toggle, inline SVG sparklines, Run & Dispatch Alerts),
-  **Reports & Results** (including `posture` and `smoke_detector` filters and
-  recommendation detail), **Remediations** (summary + recommendation and manual
-  controls), and **Users & Essential Contacts**.
+  `innerHTML` with API data): **Overview & Setup** (with an **Organization
+  Projects Included in Solution** picker featuring GCP Organization ID + Load
+  Org Projects, live filter, Select All/Clear, selected counter, and checkboxes
+  selecting which organization projects belong to the solution, plus a dropdown
+  for Default GCP Project), **Processes** (with project checkboxes for
+  multi-project runs and target project preview), **FinOps (Foundation)**
+  (reference cost/savings KPIs, allocation compliance %, capability chips,
+  service filter, Run & Dispatch), **Smoke Detector** (imminent/warning/watch/
+  monitored KPIs, horizon selector, include-healthy toggle, inline SVG
+  sparklines, Run & Dispatch Alerts), **Reports & Results** (including `posture`
+  and `smoke_detector` filters and recommendation detail), **Remediations**
+  (summary + recommendation and manual controls), and **Users & Essential
+  Contacts**.
 
 ### 10. Policy, Terraform, Pipelines, CI, Tests & Docs
 - `policies/day2_guardrails.rego`: OPA v1 (`:=` defaults, `if`/`contains`),
   validating `supported_resource_types`, per-action `action_min_level`,
   blast-radius cap `0.20`, confidence `0.85`, GKE resource limits, Tier-0
   approval lock, and `DRY_RUN` / `NOTIFICATION_ONLY` / `EXECUTE` dispositions.
-- `terraform/`: do NOT require `gke_cluster_name` or `TARGET_GKE_CLUSTER`;
-  bind read-only viewer roles (`container`, `run`, `cloudsql`, `compute`,
-  `dataproc`, `aiplatform`, `cloudasset`, `monitoring`, `logging`,
-  `essentialcontacts`, `securitycenter.findingsViewer`,
-  `containeranalysis.occurrences.viewer`) on `day2-adk-observer` for the host
-  project, conditionally for extra `target_project_ids` (`multi_project`),
-  conditionally on `folders/${var.folder_id}` plus
-  `roles/resourcemanager.folderViewer` (`folder`), and conditionally at the org
-  root plus `roles/resourcemanager.organizationViewer` (`organization`). Set
+- `terraform/`: do NOT use any default GCP service account (Compute Engine
+  default SA or legacy Cloud Build SA) and do NOT require `gke_cluster_name` or
+  `TARGET_GKE_CLUSTER`. Provision three dedicated user-managed SAs:
+  `day2-adk-builder` (with `roles/logging.logWriter`, `roles/storage.objectViewer`,
+  `roles/artifactregistry.writer`, `roles/run.admin`, and
+  `roles/iam.serviceAccountUser` scoped strictly on `day2-adk-observer`,
+  exported as `builder_service_account` and `builder_service_account_resource`
+  for `gcloud builds submit --service-account`), `day2-adk-observer` (read-only
+  viewer roles across `container`, `run`, `cloudsql`, `compute`, `dataproc`,
+  `aiplatform`, `cloudasset`, `monitoring`, `logging`, `essentialcontacts`,
+  `securitycenter.findingsViewer`, `containeranalysis.occurrences.viewer` for
+  the host project, conditionally for extra `target_project_ids`, conditionally
+  on `folders/${var.folder_id}` plus `roles/resourcemanager.folderViewer`, and
+  conditionally at the org root plus `roles/resourcemanager.organizationViewer`),
+  and `day2-adk-invoker` (`roles/run.invoker`). Set
   `GOOGLE_GENAI_USE_VERTEXAI = "true"`, validate and pass `scope_type`,
   `target_project_ids`, `folder_id`, `organization_id`, `resource_types`,
   `autonomy_level`, `execution_mode`, `cluster_mode`, `inventory_mode`,

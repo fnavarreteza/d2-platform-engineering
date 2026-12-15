@@ -1,8 +1,8 @@
 # Technical Specification: Multi-Service GCP Day-2 Agentic Engineering Platform (Gemini + Google ADK)
 
-- **Version:** 0.6.0
+- **Version:** 0.7.0
 - **Status:** Draft — Sanitized Reference Blueprint
-- **Target Scope:** Existing **GKE**, **Cloud Run**, **Cloud SQL**, **GCE**, **Dataproc**, and **Vertex AI** workloads across a single GCP project (`single_project`), multiple explicit projects (`multi_project`), a GCP folder (`folder`), or an entire GCP organization (`organization`) — with **no GKE cluster required at deploy time**
+- **Target Scope:** Existing **GKE**, **Cloud Run**, **Cloud SQL**, **GCE**, **Dataproc**, and **Vertex AI** workloads across a single GCP project (`single_project`), multiple explicit projects (`multi_project`, selectable via organization project checkboxes in the UI), a GCP folder (`folder`), or an entire GCP organization (`organization`) — with **no GKE cluster required at deploy time** and **zero default GCP service accounts** (dedicated `day2-adk-builder`, `day2-adk-observer`, and `day2-adk-invoker` SAs)
 - **Core Stack:** Python 3.12, Gemini (`gemini-2.5-flash`, `gemini-2.5-pro`), Google Agent Development Kit (ADK), Google Cloud Asset Inventory v1 (`google-cloud-asset>=4.5.0`), Google Cloud Essential Contacts v1 (`google-cloud-essential-contacts>=1.15.0`), Security Command Center v1 (`google-cloud-securitycenter>=1.48.0`), Artifact Analysis (`google-cloud-containeranalysis>=2.23.0`), Cloud Monitoring v3 (`google-cloud-monitoring>=2.32.0`), FastAPI, vanilla HTML/CSS/JS management console, Open Policy Agent (OPA / Rego), Terraform, Google Cloud Run v2, Pub/Sub, Cloud Scheduler
 
 ---
@@ -29,7 +29,7 @@ This platform overlays a **non-invasive, brownfield-first agentic control plane*
 
 ## 2. Scope: Implemented vs. Production Roadmap
 
-| Capability | Current Implementation (`v0.6.0`) | Target Production State |
+| Capability | Current Implementation (`v0.7.0`) | Target Production State |
 | :--- | :--- | :--- |
 | Multi-agent ADK orchestration | Implemented (`agents.py`) with `LlmAgent`, `SequentialAgent`, `ParallelAgent`, `LoopAgent` | Persistent session/memory backend (e.g., Vertex AI Agent Engine) |
 | Three canonical operating modes | Implemented (`dry_run`, `notification_only`, `automatic`) with request-scoped `ContextVar` overrides | Same, backed by persisted configuration across Cloud Run instances |
@@ -269,23 +269,23 @@ Official `google.cloud.essentialcontacts.v1.NotificationCategory` values support
 
 ## 6. Module Inventory & Web Interface / REST API
 
-*(For a full file-by-file walkthrough of all 42 repository files, exported symbols, lifecycle flows, and extension seams, see `MODULES_GUIDE.md`.)*
+*(For a full file-by-file walkthrough of all 43 repository files, exported symbols, lifecycle flows, and extension seams, see `MODULES_GUIDE.md`.)*
 
 ### 6.1 Package Layout (`gke_day2_platform/`)
 - `models.py` — Enums (`ScopeType`, `ResourceType`, `AutonomyLevel`, `ExecutionMode`, `RecommendationDisposition`, `ServiceTier`, `UserRole`, `ProcessStatus`, `RemediationStatus`), frozen dataclasses (`EvaluationScope`, `CloudResourceSnapshot`, `ResourceDriftFinding`, `ResourceFinOpsRecommendation`, `PrioritizedSecurityFinding`, `EssentialContact`, `PlatformSettings`, `ConsoleUser`, `ProcessRun`, `FindingRecord`, `RemediationRecord`, snapshots/findings/decisions/audit), and `TypedDict` payloads.
-- `cloud_resources.py` — `ProjectScopeResolver` (`InMemoryProjectScopeResolver`, `GcpProjectScopeResolver`) and `CloudResourceDataSource` (`InMemoryCloudResourceDataSource`, `GcpCloudAssetDataSource`) covering `single_project`, `multi_project`, and `organization` across all 5 services.
+- `cloud_resources.py` — `ProjectScopeResolver` (`InMemoryProjectScopeResolver`, `GcpProjectScopeResolver`) and `CloudResourceDataSource` (`InMemoryCloudResourceDataSource`, `GcpCloudAssetDataSource`) covering `single_project`, `multi_project`, `folder`, and `organization` across all 6 services.
 - `contacts.py` — `EssentialContactsResolver` protocol, `ACTION_CONTACT_CATEGORIES`, `InMemoryEssentialContactsResolver`, and `GcpEssentialContactsResolver`.
-- `finops/` — Shared FinOps Foundation helpers (`common.py`), registry (`__init__.py`), and dedicated per-service modules (`gke.py`, `cloud_sql.py`, `gce.py`, `dataproc.py`, `vertex_ai.py`).
-- `security.py` — `SecurityScanner` protocol, `PostureBaselineScanner` (9 baseline checks), `GcpSecurityCommandCenterScanner`, `GcpArtifactAnalysisScanner`, `CompositeSecurityScanner`, `compute_priority_score`, `build_recommendation`, `prioritize_findings`, and `summarize_findings`.
+- `finops/` — Shared FinOps Foundation helpers (`common.py`), registry (`__init__.py`), and dedicated per-service modules (`gke.py`, `cloud_run.py`, `cloud_sql.py`, `gce.py`, `dataproc.py`, `vertex_ai.py`).
+- `security.py` — `SecurityScanner` protocol, `PostureBaselineScanner` (12 baseline checks), `GcpSecurityCommandCenterScanner`, `GcpArtifactAnalysisScanner`, `CompositeSecurityScanner`, `compute_priority_score`, `build_recommendation`, `prioritize_findings`, and `summarize_findings`.
 - `smoke_detector.py` — Pure-Python trend/EWMA/acceleration forecasting engine, `METRIC_THRESHOLDS`, `InMemoryMetricSeriesProvider`, and `GcpCloudMonitoringSeriesProvider`.
 - `guardrails.py` — `PolicyGate`, `ACTION_MIN_LEVEL`, `_MUTATING_TOOL_MIN_LEVEL`, `override_execution_mode` `ContextVar`, `Day2Audit` logging, and ADK `before_tool_callback`.
 - `store.py` — `PlatformStateStore` protocol and `InMemoryStateStore`.
-- `gke_tools.py` — `ClusterDataSource` and `AdminNotifier` protocols, cluster adapters, and typed ADK tools covering single/multi-project/org discovery, drift, SRE, FinOps, security/CVE ranking, `list_project_essential_contacts`, `propose_gitops_pull_request`, `propose_canary_patch_plan`, `publish_admin_report`, and `dispatch_recommendation`.
+- `gke_tools.py` — `ClusterDataSource` and `AdminNotifier` protocols, cluster adapters, and typed ADK tools covering single/multi-project/folder/org discovery, drift, SRE, FinOps, security/CVE ranking, `list_project_essential_contacts`, `propose_gitops_pull_request`, `propose_canary_patch_plan`, `publish_admin_report`, and `dispatch_recommendation`.
 - `agents.py` — `build_day2_platform_agent()` factory passing `project_id` and category routing guidance to sub-agents.
 - `server.py` — Hybrid `absl.app` CLI runner, RBAC middleware helper, deterministic workflow runner, FastAPI REST API, and explicit `FileResponse` routes serving `web/`.
 - `web/index.html`, `web/styles.css`, `web/app.js` — Zero-dependency, internal-VPC-safe console using strict DOM creation (`textContent` and `createElementNS` for SVG sparklines) with seven views:
-  1. **Overview & Setup:** KPI cards (`mode`, `level`, tracked projects, generated reports, pending remediations) and admin form for the 3-mode radio selector, autonomy tier (`L0`–`L3`), confidence ceiling, blast-radius cap, and default project ID.
-  2. **Processes:** Manual launcher (scope, location, optional cluster, workflow including `finops` and `smoke_detector`, optional mode override, optional desired manifests JSON) plus run history table and Cancel control.
+  1. **Overview & Setup:** KPI cards (`mode`, `level`, tracked projects, generated reports, pending remediations) and admin form for the 3-mode radio selector, autonomy tier (`L0`–`L3`), confidence ceiling, blast-radius cap, **Default GCP Project** selector, and **Organization Projects Included in Solution** picker (GCP Organization ID + **Load Org Projects**, live search filter, **Select All** / **Clear**, selected counter, and checkboxes choosing which org projects participate in the solution).
+  2. **Processes:** Manual launcher (scope selector with project checkboxes for `multi_project`, location, workflow including `finops` and `smoke_detector`, optional mode override, optional desired specs JSON) plus run history table and Cancel control.
   3. **FinOps (Foundation):** Estimated monthly reference cost/savings KPIs, allocation label compliance %, capability chip counts, service filter, per-service assessments table, and operator **Run & Dispatch** button.
   4. **Smoke Detector:** Imminent / warning / watch / monitored-series KPIs, forecast horizon selector (`6h`/`12h`/`24h`/`48h`), healthy toggle, service filter, inline SVG trend sparklines with ETA-to-breach and recommendations, and operator **Run & Dispatch Alerts** button.
   5. **Reports & Results:** Filterable Essential Contacts report list (`project_id`, `disposition`, free-text search), report detail viewer with recommended YAML patch, Markdown/JSON export downloads, manual Resend button, category-filterable scan results table, and immutable `Day2Audit` log view.
@@ -309,7 +309,7 @@ Official `google.cloud.essentialcontacts.v1.NotificationCategory` values support
 | `GET /v1/me` | `viewer` | Returns the active `ConsoleUser` record. |
 | `GET /v1/settings` / `PATCH /v1/settings` | `viewer` / `admin` | Reads or updates active operating mode, autonomy tier, thresholds, and default project ID. |
 | `GET /v1/scope/preview` | `viewer` | Expands `scope_type`, `project_ids`, and `organization_id` into target project IDs (enforcing non-admin project assignment). |
-| `GET /v1/projects` | `viewer` | Lists visible GCP projects and known GKE clusters. |
+| `GET /v1/projects` | `viewer` | Lists visible GCP projects (accepting optional `?organization_id=&folder_id=` for live Cloud Asset Inventory org/folder project discovery), known clusters, `selected_project_ids`, and per-project `selected` flags for the UI checkbox selector. |
 | `GET /v1/resources` | `viewer` | Lists unified multi-service snapshots (`?project_id=&resource_types=&location=`). |
 | `GET /v1/security/summary` | `viewer` | Returns prioritized CVE + posture findings with `security_mode`, `by_severity`, `by_kind`, `fixable_count`, and `exploited_count` (`?scope_type=&project_ids=&organization_id=&resource_types=`). |
 | `GET /v1/finops/summary` | `viewer` | Returns per-service FinOps Foundation assessments, reference monthly cost/savings totals, allocation label compliance %, and domain/capability breakdowns (`?scope_type=&project_ids=&organization_id=&resource_types=`). |

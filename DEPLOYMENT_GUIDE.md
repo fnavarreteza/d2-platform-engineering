@@ -1,8 +1,9 @@
-# Deployment Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.6.0`)
+# Deployment Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.7.0`)
 
 **Audience:** Platform Engineering, SRE, DevSecOps, Cloud Architecture  
-**Supported Scopes:** `single_project`, `multi_project`, `folder`, or entire GCP `organization`  
+**Supported Scopes:** `single_project`, `multi_project` (selectable via organization project checkboxes in the UI), `folder`, or entire GCP `organization`  
 **Supported Services:** `gke`, `cloud_run`, `cloud_sql`, `gce`, `dataproc`, `vertex_ai` *(all discovered automatically across your selected scope—no pre-configured GKE cluster required at deploy time)*  
+**Identity Model:** **Zero default service accounts** — Terraform provisions three dedicated, least-privilege user-managed service accounts (`day2-adk-builder` for Cloud Build, `day2-adk-observer` for Cloud Run runtime, `day2-adk-invoker` for Pub/Sub & Cloud Scheduler). Neither the Compute Engine default SA nor the legacy Cloud Build SA is used.  
 **Recommended First Deploy:** `single_project` + `L0` + `dry_run` + `cluster_mode = "memory"` + `inventory_mode = "memory"` + `security_mode = "memory"` + `telemetry_mode = "memory"`, then enable live `inventory_mode = "gcp"`, `security_mode = "baseline"` or `"gcp"`, and `telemetry_mode = "gcp"` (Cloud Monitoring v3) and widen to `multi_project`, `folder`, or `organization`.  
 **Stack:** Gemini (Vertex AI), Google ADK, Cloud Asset Inventory v1, Essential Contacts API v1, Security Command Center v1, Artifact Analysis, Cloud Monitoring v3, Python 3.12, FastAPI + static Web Console, Cloud Run v2, Artifact Registry, Cloud Build, Pub/Sub, Cloud Scheduler, Terraform `>= 1.6.0`, OPA  
 **Companion Docs:** See `MODULES_GUIDE.md` for a full file-by-file module guide, and `SPEC.md` for architecture, scoring formulas, and REST/RBAC contracts.
@@ -18,18 +19,18 @@ Follow the exact sequence below to deploy cleanly with **zero `Error 409` confli
 1. Extract `gke-day2-platform.tar.gz` and verify exact filenames (avoids `Dockerfile.txt`).
 2. *(Optional)* Initialize/push your Git repository.
 3. Export shared shell variables and enable all required GCP APIs.
-4. Grant IAM roles to the Cloud Build service account.
-5. Bootstrap Artifact Registry and platform service accounts with targeted Terraform.
-6. Build and push the container image using `pipelines/cloudbuild-build.yaml` (build/push only).
+4. *(Optional)* Run local tests, OPA validation, and offline web console verification.
+5. Bootstrap Artifact Registry and the **three dedicated user-managed service accounts** (`day2-adk-builder`, `day2-adk-observer`, `day2-adk-invoker`) with targeted Terraform.
+6. Build and push the container image using `pipelines/cloudbuild-build.yaml` running explicitly as `day2-adk-builder` (`--service-account`).
 7. Run full `terraform apply` to deploy Cloud Run v2, Pub/Sub, and Cloud Scheduler.
-8. Use `pipelines/cloudbuild-deploy.yaml` only for **subsequent** code/image redeploys.
+8. Use `pipelines/cloudbuild-deploy.yaml` (also with `--service-account="${BUILDER_SA_RESOURCE}"`) only for **subsequent** code/image redeploys.
 
 ---
 
 ## Prerequisites
 
 - A Google Cloud project with **billing enabled**.
-- Deployer IAM roles for one-time provisioning (e.g., `roles/owner`, or scoped combination of `roles/serviceusage.serviceUsageAdmin`, `roles/iam.serviceAccountAdmin`, `roles/resourcemanager.projectIamAdmin`, `roles/artifactregistry.admin`, `roles/cloudbuild.builds.editor`, `roles/run.admin`, `roles/pubsub.admin`, `roles/cloudscheduler.admin`).
+- Deployer IAM roles for one-time provisioning (e.g., `roles/owner`, or scoped combination of `roles/serviceusage.serviceUsageAdmin`, `roles/iam.serviceAccountAdmin`, `roles/iam.serviceAccountUser` on `day2-adk-builder`, `roles/resourcemanager.projectIamAdmin`, `roles/artifactregistry.admin`, `roles/cloudbuild.builds.editor`, `roles/run.admin`, `roles/pubsub.admin`, `roles/cloudscheduler.admin`).
 - Local CLI tools: `gcloud`, `tar`, `terraform` (`>= 1.6.0`), `curl` (and `git` if pushing to a repository).
 - Optional for local offline testing: Python `3.12+`, `pip`, `opa`.
 
@@ -96,7 +97,7 @@ git config user.name "<Your Name>"
 git config user.email "<you@example.com>"
 git add .
 git ls-files pipelines/Dockerfile   # Must print: pipelines/Dockerfile
-git commit -m "Initial GCP Day-2 platform v0.6.0"
+git commit -m "Initial GCP Day-2 platform v0.7.0"
 git remote add origin https://github.com/<org-or-user>/<repo-name>.git
 git push -u origin main
 ```
@@ -109,7 +110,7 @@ git checkout -b feat/gke-day2-platform
 tar -xzf /path/to/gke-day2-platform.tar.gz --strip-components=1
 git ls-files --others --cached pipelines/Dockerfile
 git add .
-git commit -m "Add GCP Day-2 platform v0.6.0"
+git commit -m "Add GCP Day-2 platform v0.7.0"
 git push -u origin feat/gke-day2-platform
 ```
 
@@ -125,7 +126,7 @@ Keep this same shell session open so `PROJECT_ID`, `REGION`, `REPO_NAME`, and `I
 export PROJECT_ID="<your-gcp-project-id>"
 export REGION="us-central1"                  # Example: us-central1 or europe-west1
 export REPO_NAME="gke-day2-platform"
-export IMAGE_TAG="v0.6.0"
+export IMAGE_TAG="v0.7.0"
 export IMAGE_URI="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/adk-runtime:${IMAGE_TAG}"
 
 gcloud auth login
@@ -187,30 +188,19 @@ gcloud essential-contacts compute \
 
 ---
 
-## Step 3 — Grant Cloud Build Service Account Permissions
+## Step 3 — Dedicated Service Accounts Policy (No Default Service Accounts)
 
-Newer GCP projects run `gcloud builds submit` as the **Compute Engine default service account** (`${PROJECT_NUMBER}-compute@developer.gserviceaccount.com`), while older projects use the legacy Cloud Build service account (`${PROJECT_NUMBER}@cloudbuild.gserviceaccount.com`). Set `BUILD_SA` to the account your project uses (the command below defaults to the Compute Engine default SA; pass `--service-account` in Step 6 if you prefer a dedicated user-managed SA):
+This platform **never uses** the Compute Engine default service account or the legacy Cloud Build default service account—so it deploys cleanly even in hardened organizations where default service accounts are disabled, deleted, or restricted by organization policies (`constraints/iam.automaticIamGrantsForDefaultServiceAccounts`).
 
-```bash
-export BUILD_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
-# If your project uses the legacy Cloud Build SA instead, uncomment:
-# export BUILD_SA="${PROJECT_NUMBER}@cloudbuild.gserviceaccount.com"
+Terraform creates and binds **three dedicated, least-privilege user-managed service accounts** in Step 5:
 
-for role in \
-  roles/logging.logWriter \
-  roles/storage.objectViewer \
-  roles/artifactregistry.writer \
-  roles/run.admin \
-  roles/iam.serviceAccountUser; do
-  gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
-    --member="serviceAccount:${BUILD_SA}" \
-    --role="${role}" \
-    --condition=None >/dev/null
-done
-echo "Granted Cloud Build roles to ${BUILD_SA}"
-```
+| Service Account | Purpose | Scoped IAM Bindings |
+| :--- | :--- | :--- |
+| `day2-adk-builder` | Runs Cloud Build (`cloudbuild-build.yaml` and `cloudbuild-deploy.yaml` via `--service-account`) | `roles/logging.logWriter`, `roles/storage.objectViewer`, `roles/artifactregistry.writer`, `roles/run.admin`, plus `roles/iam.serviceAccountUser` **strictly on `day2-adk-observer`** (never project-wide). |
+| `day2-adk-observer` | Cloud Run v2 runtime identity | Read-only viewer roles across GKE, Cloud Run, Cloud SQL, GCE, Dataproc, Vertex AI, Cloud Asset Inventory, Monitoring, Logging, Essential Contacts, SCC findings, and Artifact Analysis, plus `roles/pubsub.publisher` and `roles/aiplatform.user`. |
+| `day2-adk-invoker` | Pub/Sub push & Cloud Scheduler OIDC caller | `roles/run.invoker` strictly on `gke-day2-adk-runtime`. |
 
-> **Note:** Wait ~60 seconds after the first IAM binding on a brand-new project for propagation before running Step 6. All provided Cloud Build YAMLs already declare `options.logging: CLOUD_LOGGING_ONLY`, which also satisfies user-managed build service accounts.
+> **Note:** No manual IAM grants on any default service account are required here. Simply ensure your deployer identity has `roles/iam.serviceAccountUser` (included in `roles/owner`) so `gcloud builds submit --service-account=...` can submit builds as `day2-adk-builder`. All provided Cloud Build YAMLs already declare `options.logging: CLOUD_LOGGING_ONLY`, which is required for user-managed Cloud Build service accounts.
 
 ---
 
@@ -247,7 +237,7 @@ python -m gke_day2_platform.server \
   --port=8080
 ```
 
-Open `http://127.0.0.1:8080/` in your browser to inspect all seven tabs—including **FinOps (Foundation)** (backed by `GET /v1/finops/summary`), **Smoke Detector** (backed by `GET /v1/smoke-detector/forecast`), and security summaries (`GET /v1/security/summary`). (`--dev_user_email` is strictly for local development — leave it unset in Cloud Run.)
+Open `http://127.0.0.1:8080/` in your browser to inspect all seven tabs—including the **Organization Projects Included in Solution** selector with checkboxes in **Overview & Setup** (powered by `GET /v1/projects?organization_id=...`), **FinOps (Foundation)** (backed by `GET /v1/finops/summary`), **Smoke Detector** (backed by `GET /v1/smoke-detector/forecast`), and security summaries (`GET /v1/security/summary`). (`--dev_user_email` is strictly for local development — leave it unset in Cloud Run.)
 
 ---
 
@@ -280,7 +270,7 @@ EOF
 - For **`organization`**, set `scope_type = "organization"` and `organization_id = "<numeric-org-id>"`; the deployer needs `roles/resourcemanager.organizationAdmin` so Terraform can bind those viewer roles plus `roles/resourcemanager.organizationViewer` at the org root (or have an Org Admin pre-grant them to `day2-adk-observer@${PROJECT_ID}.iam.gserviceaccount.com`).
 - For **live telemetry (`telemetry_mode = "gcp"`)**, no additional IAM role is needed—Terraform already binds `roles/monitoring.viewer` to `day2-adk-observer`. For **posture checks without paid SCC tiers**, set `security_mode = "baseline"` alongside `inventory_mode = "gcp"`.
 
-Initialize Terraform and create **only** the Artifact Registry repository and IAM service accounts first:
+Initialize Terraform and create **only** the Artifact Registry repository and the three dedicated IAM service accounts (`day2-adk-builder`, `day2-adk-observer`, `day2-adk-invoker`) first:
 
 ```bash
 terraform -chdir=terraform init
@@ -289,8 +279,16 @@ terraform -chdir=terraform apply \
   -target=google_artifact_registry_repository.day2_repo \
   -target=google_service_account.day2_observer \
   -target=google_project_iam_member.observer_roles \
+  -target=google_service_account.day2_builder \
+  -target=google_project_iam_member.builder_roles \
+  -target=google_service_account_iam_member.builder_act_as_observer \
   -target=google_service_account.day2_invoker
+
+export BUILDER_SA_RESOURCE="$(terraform -chdir=terraform output -raw builder_service_account_resource)"
+echo "Dedicated Cloud Build SA: ${BUILDER_SA_RESOURCE}"
 ```
+
+> **Propagation:** Wait ~60 seconds after creating `day2-adk-builder` on a brand-new project before submitting the first build in Step 6 so IAM bindings finish propagating.
 
 Allow Pub/Sub's service agent to mint OIDC tokens as `day2-adk-invoker`:
 
@@ -331,12 +329,13 @@ gcloud meta list-files-for-upload | grep -E '^(pipelines/Dockerfile|policies/day
 # Must list all 4 files
 ```
 
-Submit the **build-and-push-only** pipeline (`pipelines/cloudbuild-build.yaml`):
+Submit the **build-and-push-only** pipeline (`pipelines/cloudbuild-build.yaml`) using the dedicated `day2-adk-builder` service account (no default Compute SA):
 
 ```bash
 gcloud builds submit . \
   --project="${PROJECT_ID}" \
   --region="${REGION}" \
+  --service-account="${BUILDER_SA_RESOURCE}" \
   --config=pipelines/cloudbuild-build.yaml \
   --substitutions="_REGION=${REGION},_REPO=${REPO_NAME},_IMAGE_TAG=${IMAGE_TAG}"
 ```
@@ -384,11 +383,13 @@ gcloud resource-manager folders add-iam-policy-binding "<FOLDER_ID>" \
 After Step 7 completes, use `pipelines/cloudbuild-deploy.yaml` whenever you want Cloud Build to validate Rego, rebuild/push a new tag, and roll a new Cloud Run revision without replacing Terraform-managed env vars (`ADMIN_REPORT_TOPIC`):
 
 ```bash
-export IMAGE_TAG="v0.6.1"
+export IMAGE_TAG="v0.7.1"
+export BUILDER_SA_RESOURCE="$(terraform -chdir=terraform output -raw builder_service_account_resource)"
 
 gcloud builds submit . \
   --project="${PROJECT_ID}" \
   --region="${REGION}" \
+  --service-account="${BUILDER_SA_RESOURCE}" \
   --config=pipelines/cloudbuild-deploy.yaml \
   --substitutions="^##^_REGION=${REGION}##_REPO=${REPO_NAME}##_IMAGE_TAG=${IMAGE_TAG}##_SCOPE_TYPE=single_project##_TARGET_PROJECT_IDS=${PROJECT_ID}##_FOLDER_ID=##_ORGANIZATION_ID=##_RESOURCE_TYPES=gke,cloud_run,cloud_sql,gce,dataproc,vertex_ai##_AUTONOMY_LEVEL=L0##_EXECUTION_MODE=dry_run##_CLUSTER_MODE=memory##_INVENTORY_MODE=memory##_CONTACTS_MODE=gcp##_SECURITY_MODE=memory##_TELEMETRY_MODE=memory"
 ```
@@ -475,11 +476,11 @@ Mirror `autonomy_level = "L0"` and `execution_mode = "dry_run"` in `terraform/te
 | :--- | :--- | :--- |
 | `lstat /workspace/pipelines/Dockerfile: no such file or directory` | Drive folder ZIP renamed `Dockerfile` to `Dockerfile.txt`, `gcloud builds submit` ran from the wrong directory, or the file was not committed/uploaded. | Re-run Step 0 (`ls -la pipelines/`; rename `Dockerfile.txt` → `Dockerfile` or extract `gke-day2-platform.tar.gz`) and verify with `gcloud meta list-files-for-upload \| grep Dockerfile`. Always run `gcloud builds submit` from the repo root. |
 | `name unknown: Repository "gke-day2-platform" not found` | Artifact Registry repo was not created yet, or exists in a different project/region than `_REGION`. | Check `gcloud config get-value project` and `gcloud artifacts repositories list`. Run Step 5 (targeted Terraform) or match `_REGION` to the existing repository's region. |
-| `PERMISSION_DENIED` pushing image or uploading Cloud Build logs | Active Cloud Build SA (`<number>-compute@developer.gserviceaccount.com` on newer projects or `<number>@cloudbuild.gserviceaccount.com` on older projects) lacks IAM roles. | Re-run Step 3 for the exact service account printed in the failed build's **Execution Details**, wait ~60s, and retry. |
+| `PERMISSION_DENIED` (`iam.serviceAccounts.actAs`) submitting a build or pushing images | Either `--service-account="${BUILDER_SA_RESOURCE}"` was omitted (falling back to a disabled/restricted default SA), the deployer lacks `roles/iam.serviceAccountUser` on `day2-adk-builder`, or Step 5 IAM bindings are still propagating. | Ensure Step 5 ran cleanly, confirm `${BUILDER_SA_RESOURCE}` equals `projects/${PROJECT_ID}/serviceAccounts/day2-adk-builder@${PROJECT_ID}.iam.gserviceaccount.com`, grant your deployer `roles/iam.serviceAccountUser` on `day2-adk-builder`, wait ~60s, and retry with `--service-account="${BUILDER_SA_RESOURCE}"`. |
 | `INVALID_ARGUMENT: if 'build.service_account' is specified...` | Custom Cloud Build SA requires explicit logging config. | Ensure `options: { logging: CLOUD_LOGGING_ONLY }` is present (included in all `pipelines/cloudbuild-*.yaml` files). |
 | `Error 409: Resource '...gke-day2-platform' already exists` | Artifact Registry repo was created manually before Terraform. | Run `terraform -chdir=terraform import google_artifact_registry_repository.day2_repo "projects/${PROJECT_ID}/locations/${REGION}/repositories/${REPO_NAME}"`. |
 | `Error 409: Resource '...gke-day2-adk-runtime' already exists` | `cloudbuild-deploy.yaml` created Cloud Run before `terraform apply`. | Run `terraform -chdir=terraform import google_cloud_run_v2_service.day2_runtime "projects/${PROJECT_ID}/locations/${REGION}/services/gke-day2-adk-runtime"`. For fresh projects, use `cloudbuild-build.yaml` first. |
-| `Image '...adk-runtime:v0.6.0' not found` during `terraform apply` | Full `terraform apply` ran before Step 6 pushed the image, or `_IMAGE_TAG` / `_REGION` differs from `terraform.tfvars`. | Run Step 6 and confirm `container_image` in `terraform/terraform.tfvars` matches the output of `gcloud artifacts docker tags list`. |
+| `Image '...adk-runtime:v0.7.0' not found` during `terraform apply` | Full `terraform apply` ran before Step 6 pushed the image, or `_IMAGE_TAG` / `_REGION` differs from `terraform.tfvars`. | Run Step 6 and confirm `container_image` in `terraform/terraform.tfvars` matches the output of `gcloud artifacts docker tags list`. |
 | `Error 400` / token creator error on `google_pubsub_subscription.day2_push` | Pub/Sub service agent missing or lacks `roles/iam.serviceAccountTokenCreator` on `day2-adk-invoker`. | Run the `gcloud beta services identity create` command in Step 2 and the `add-iam-policy-binding` command in Step 5, then re-run `terraform apply`. |
 | `toomanyrequests` pulling `openpolicyagent/opa:latest-static` | Docker Hub anonymous pull rate limit on shared Cloud Build worker IPs. | Mirror the OPA image into Artifact Registry (or configure an Artifact Registry remote repository proxy) and update Step 1's `name:` field. |
 | `ValueError: Missing key inputs argument` from `google-genai` | `GOOGLE_GENAI_USE_VERTEXAI=true` is missing on Cloud Run. | Redeploy via updated `terraform/main.tf` or `pipelines/cloudbuild-deploy.yaml` (both set `GOOGLE_GENAI_USE_VERTEXAI=true`). |

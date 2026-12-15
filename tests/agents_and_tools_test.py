@@ -932,6 +932,81 @@ class GkeDay2PlatformTest(absltest.TestCase):
     self.assertEqual(proc.json()['folder_id'], models.DEFAULT_FOLDER_ID)
     self.assertNotEmpty(proc.json()['report_ids'])
 
+  def test_org_project_discovery_and_checkbox_selection(self):
+    api = server.build_fastapi_app(
+        autonomy_level=models.AutonomyLevel.L0_OBSERVER,
+        execution_mode=models.ExecutionMode.DRY_RUN,
+    )
+    client = testclient.TestClient(api)
+
+    resp = client.get(
+        '/v1/projects',
+        headers=_ADMIN_HEADERS,
+        params={'organization_id': models.DEFAULT_ORGANIZATION_ID},
+    )
+    self.assertEqual(resp.status_code, 200)
+    body = resp.json()
+    self.assertEqual(body['organization_id'], models.DEFAULT_ORGANIZATION_ID)
+    org_ids = [p['project_id'] for p in body['projects']]
+    self.assertEqual(
+        org_ids,
+        [
+            'example-analytics-prod',
+            'example-payments-prod',
+            'example-platform-pilot',
+        ],
+    )
+    self.assertEqual(body['selected_project_ids'], ['example-platform-pilot'])
+
+    unknown = client.get(
+        '/v1/projects',
+        headers=_ADMIN_HEADERS,
+        params={'organization_id': '999999999999'},
+    )
+    self.assertEqual(unknown.status_code, 422)
+
+    # Non-admin operator sees only their assigned projects from the org list.
+    op_resp = client.get(
+        '/v1/projects',
+        headers=_OPERATOR_HEADERS,
+        params={'organization_id': models.DEFAULT_ORGANIZATION_ID},
+    )
+    self.assertEqual(op_resp.status_code, 200)
+    self.assertEqual(
+        [p['project_id'] for p in op_resp.json()['projects']],
+        ['example-platform-pilot'],
+    )
+
+    # Admin checks a subset of organization projects to include in the solution.
+    patch = client.patch(
+        '/v1/settings',
+        headers=_ADMIN_HEADERS,
+        json={
+            'scope_type': 'multi_project',
+            'organization_id': models.DEFAULT_ORGANIZATION_ID,
+            'target_project_ids': [
+                'example-platform-pilot',
+                'example-analytics-prod',
+            ],
+        },
+    )
+    self.assertEqual(patch.status_code, 200)
+    self.assertEqual(patch.json()['scope_type'], 'multi_project')
+    self.assertEqual(
+        patch.json()['organization_id'], models.DEFAULT_ORGANIZATION_ID
+    )
+
+    after = client.get(
+        '/v1/projects',
+        headers=_ADMIN_HEADERS,
+        params={'organization_id': models.DEFAULT_ORGANIZATION_ID},
+    )
+    self.assertEqual(after.status_code, 200)
+    by_id = {p['project_id']: p['selected'] for p in after.json()['projects']}
+    self.assertTrue(by_id['example-platform-pilot'])
+    self.assertTrue(by_id['example-analytics-prod'])
+    self.assertFalse(by_id['example-payments-prod'])
+
 
 if __name__ == '__main__':
   absltest.main()
