@@ -257,9 +257,11 @@ resource "google_compute_backend_service" "day2_backend" {
     group = google_compute_region_network_endpoint_group.day2_neg[0].id
   }
 
-  # Enables Google Cloud Identity-Aware Proxy (Google-managed OAuth client).
+  # Enables Google Cloud Identity-Aware Proxy (leave OAuth2 vars empty for Google-managed OAuth client, or supply custom credentials).
   iap {
-    enabled = true
+    enabled              = true
+    oauth2_client_id     = var.iap_oauth2_client_id
+    oauth2_client_secret = var.iap_oauth2_client_secret
   }
 }
 

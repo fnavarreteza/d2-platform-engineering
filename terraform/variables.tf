@@ -157,6 +157,19 @@ variable "iap_allowed_members" {
   default     = []
 }
 
+variable "iap_oauth2_client_id" {
+  description = "Optional custom OAuth 2.0 Client ID for IAP (leave empty to use a Google-managed OAuth client)."
+  type        = string
+  default     = ""
+}
+
+variable "iap_oauth2_client_secret" {
+  description = "Optional custom OAuth 2.0 Client Secret for IAP (leave empty to use a Google-managed OAuth client)."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
 variable "auth_mode" {
   description = "HTTP auth mode passed to the runtime (empty auto-selects iap_strict when enable_public_lb is true, otherwise iap_header)."
   type        = string

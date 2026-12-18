@@ -16,5 +16,7 @@ container_image           = "us-central1-docker.pkg.dev/example-platform-pilot/g
 enable_public_lb          = true
 ui_domain                 = "" # Set to e.g. "day2.example.com" for custom DNS, or leave empty to use <LB_IP>.nip.io
 iap_allowed_members       = ["user:admin@example.com"]
+iap_oauth2_client_id      = ""
+iap_oauth2_client_secret  = ""
 bootstrap_admin_email     = "admin@example.com"
 auto_provision_iap_viewer = false
