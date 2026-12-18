@@ -117,6 +117,20 @@ _TELEMETRY_MODE = flags.DEFINE_enum(
         'gcp (Cloud Monitoring v3 ListTimeSeries).'
     ),
 )
+_STATE_MODE = flags.DEFINE_enum(
+    'state_mode',
+    default='memory',
+    enum_values=['memory', 'firestore'],
+    help=(
+        'Persistence backend for reports, runs, findings, remediations, and '
+        'console users: memory (ephemeral) or firestore (Cloud Firestore Native).'
+    ),
+)
+_FIRESTORE_DATABASE = flags.DEFINE_string(
+    'firestore_database',
+    default='(default)',
+    help='Cloud Firestore database ID when --state_mode=firestore.',
+)
 _DEFAULT_PROJECT_ID = flags.DEFINE_string(
     'default_project_id',
     default='',
@@ -356,6 +370,8 @@ def create_runtime(
     inventory_mode: str = 'memory',
     security_mode: str = 'memory',
     telemetry_mode: str = 'memory',
+    state_mode: str = 'memory',
+    firestore_database: str = '(default)',
     default_project_id: str = models.DEFAULT_PROJECT_ID,
     default_folder_id: str = '',
     default_organization_id: str = '',
@@ -1102,6 +1118,8 @@ def build_fastapi_app(
     inventory_mode: str = 'memory',
     security_mode: str = 'memory',
     telemetry_mode: str = 'memory',
+    state_mode: str = 'memory',
+    firestore_database: str = '(default)',
     default_project_id: str = models.DEFAULT_PROJECT_ID,
     scope_type: models.ScopeType = models.ScopeType.SINGLE_PROJECT,
     target_project_ids: tuple[str, ...] = (),
@@ -1172,9 +1190,18 @@ def build_fastapi_app(
       security_scanner=security_scanner,
       metric_series_provider=metric_series_provider,
   )
-  state: store.PlatformStateStore = state_store or store.InMemoryStateStore(
-      seed_defaults=resolved_auth_mode != models.AuthMode.IAP_STRICT
-  )
+  if state_store is not None:
+    state: store.PlatformStateStore = state_store
+  elif state_mode == 'firestore':
+    state = store.FirestoreStateStore(
+        project_id=default_project_id,
+        database=firestore_database,
+        seed_defaults=resolved_auth_mode != models.AuthMode.IAP_STRICT,
+    )
+  else:
+    state = store.InMemoryStateStore(
+        seed_defaults=resolved_auth_mode != models.AuthMode.IAP_STRICT
+    )
   _seed_bootstrap_users(
       state,
       bootstrap_admin_emails=bootstrap_admin_emails,
@@ -1285,7 +1312,7 @@ def build_fastapi_app(
     return user
 
   def current_settings() -> dict[str, object]:
-    return store.serialize_dataclass(
+    payload = store.serialize_dataclass(
         models.PlatformSettings(
             autonomy_level=gate.configured_level,
             execution_mode=gate.execution_mode,
@@ -1305,6 +1332,9 @@ def build_fastapi_app(
             public_lb_enabled=public_lb_enabled,
         )
     )
+    payload['state_mode'] = state_mode
+    payload['firestore_database'] = firestore_database if state_mode == 'firestore' else ''
+    return payload
 
   # --- Web Interface ---
   @api.get('/', include_in_schema=False)
@@ -2517,6 +2547,8 @@ def main(argv: Sequence[str]) -> None:
         inventory_mode=_INVENTORY_MODE.value,
         security_mode=_SECURITY_MODE.value,
         telemetry_mode=_TELEMETRY_MODE.value,
+        state_mode=_STATE_MODE.value,
+        firestore_database=_FIRESTORE_DATABASE.value,
         default_project_id=default_project,
         scope_type=scope_type,
         target_project_ids=target_projects,

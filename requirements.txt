@@ -6,6 +6,7 @@ google-cloud-essential-contacts>=1.15.0
 google-cloud-securitycenter>=1.48.0
 google-cloud-containeranalysis>=2.23.0
 google-cloud-monitoring>=2.32.0
+google-cloud-firestore>=2.19.0
 absl-py>=2.1.0
 fastapi>=0.115.0
 uvicorn>=0.30.0

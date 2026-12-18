@@ -128,6 +128,23 @@ variable "telemetry_mode" {
   }
 }
 
+variable "state_mode" {
+  description = "Persistence backend for reports, runs, findings, remediations, and console users (memory or firestore)."
+  type        = string
+  default     = "firestore"
+
+  validation {
+    condition     = contains(["memory", "firestore"], var.state_mode)
+    error_message = "state_mode must be memory or firestore."
+  }
+}
+
+variable "firestore_database" {
+  description = "Cloud Firestore Native database ID when state_mode = firestore (default '(default)' qualifies for the Always Free tier)."
+  type        = string
+  default     = "(default)"
+}
+
 variable "container_image" {
   description = "Artifact Registry image URI for the ADK Day-2 runtime."
   type        = string

@@ -8,7 +8,7 @@ substitutions:
   _REGION: us-central1
   _REPO: gke-day2-platform
   _SERVICE: gke-day2-adk-runtime
-  _IMAGE_TAG: v0.10.0
+  _IMAGE_TAG: v0.11.0
 
 options:
   logging: CLOUD_LOGGING_ONLY

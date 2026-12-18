@@ -41,6 +41,7 @@ locals {
   host_runtime_roles = toset(concat(local.readonly_evaluation_roles, [
     "roles/artifactregistry.reader",
     "roles/aiplatform.user",
+    "roles/datastore.user",
   ]))
 
   extra_target_projects = var.scope_type == "multi_project" ? toset([
@@ -166,6 +167,15 @@ resource "google_pubsub_topic" "day2_admin_reports" {
   name = "gke-day2-admin-reports"
 }
 
+# 3b. Cloud Firestore Native Mode database (Always Free tier eligible on (default))
+resource "google_firestore_database" "day2_state" {
+  count       = var.state_mode == "firestore" ? 1 : 0
+  project     = var.project_id
+  name        = var.firestore_database
+  location_id = var.region
+  type        = "FIRESTORE_NATIVE"
+}
+
 # 4. Cloud Run v2 runtime hosting the FastAPI API, Web Console, and ADK Orchestrator
 # Never exposed directly on *.run.app: ingress permits only External/Internal LB + internal GCP callers.
 resource "google_cloud_run_v2_service" "day2_runtime" {
@@ -202,6 +212,8 @@ resource "google_cloud_run_v2_service" "day2_runtime" {
         "--contacts_mode=${var.contacts_mode}",
         "--security_mode=${var.security_mode}",
         "--telemetry_mode=${var.telemetry_mode}",
+        "--state_mode=${var.state_mode}",
+        "--firestore_database=${var.firestore_database}",
         "--default_project_id=${var.project_id}",
         "--auth_mode=${local.effective_auth_mode}",
         "--bootstrap_admin_email=${var.bootstrap_admin_email}",
