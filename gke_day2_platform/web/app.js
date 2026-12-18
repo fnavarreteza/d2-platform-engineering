@@ -827,8 +827,143 @@
     });
   }
 
+  function openSecurityPatch(item) {
+    $('sec-patch-title').textContent = `${item.finding_id} — ${item.project_id} / ${item.resource_type} / ${item.resource_name}`;
+    const pkgText = item.package_name
+      ? `Package: ${item.package_name} (${item.installed_version || '?'} -> ${item.fixed_version || 'no fix yet'}) · `
+      : '';
+    $('sec-patch-meta').textContent = `${pkgText}Severity: ${item.severity} (CVSS ${item.cvss_score}, Priority ${item.priority_score}) · Action: ${item.remediation_action || 'publish_admin_report'} · Fixable: ${item.fix_available ? 'Yes' : 'No (compensating controls)'}`;
+    $('sec-patch-rec').textContent = item.recommendation || item.summary || '';
+    $('sec-patch-yaml').textContent = item.remediation_patch_yaml || '# No patch payload attached.';
+    $('sec-patch-card').classList.remove('hidden');
+  }
+
+  function renderSecurityTab(data) {
+    const allFindings = (data && data.findings) ? data.findings : [];
+    const sevFilter = ($('sec-filter-severity') && $('sec-filter-severity').value) || '';
+    const fixableOnly = Boolean($('sec-filter-fixable') && $('sec-filter-fixable').checked);
+
+    const cves = allFindings.filter((f) => f.finding_kind !== 'posture');
+    const postures = allFindings.filter((f) => f.finding_kind === 'posture');
+
+    $('sec-kpi-cves').textContent = String(cves.length);
+    $('sec-kpi-exploited').textContent = String(cves.filter((f) => f.exploit_known).length);
+    $('sec-kpi-fixable').textContent = String(cves.filter((f) => f.fix_available).length);
+    $('sec-kpi-posture').textContent = String(postures.length);
+
+    const matchesFilter = (f) => {
+      if (sevFilter && String(f.severity || '').toUpperCase() !== sevFilter) return false;
+      if (fixableOnly && !f.fix_available) return false;
+      return true;
+    };
+
+    const filteredCves = cves.filter(matchesFilter);
+    const cveBody = $('sec-cve-body');
+    cveBody.replaceChildren();
+    if (!filteredCves.length) {
+      cveBody.appendChild(emptyRow(7, 'No CVE findings match the active scope and filters.'));
+    } else {
+      filteredCves.forEach((item) => {
+        const tr = document.createElement('tr');
+        const sevTd = document.createElement('td');
+        const sevClass = item.severity === 'CRITICAL' ? 'badge badge-danger'
+          : (item.severity === 'HIGH' ? 'badge badge-dry' : 'badge badge-notify');
+        sevTd.append(
+          el('span', sevClass, item.severity),
+          el('div', 'muted', `CVSS ${item.cvss_score} · Prio ${item.priority_score}`)
+        );
+
+        const pkgTd = document.createElement('td');
+        if (item.package_name) {
+          pkgTd.append(
+            el('div', '', item.package_name),
+            el('div', 'muted', item.fix_available
+              ? `${item.installed_version || '?'} -> ${item.fixed_version || 'patched'}`
+              : `${item.installed_version || '?'} (no upstream fix)`)
+          );
+        } else {
+          pkgTd.appendChild(el('span', 'muted', item.fix_available ? 'Patch available' : 'No upstream fix'));
+        }
+
+        const expTd = document.createElement('td');
+        const badges = el('div', 'actions');
+        if (item.exploit_known) badges.appendChild(el('span', 'badge badge-danger', 'Exploited'));
+        if (item.internet_exposed) badges.appendChild(el('span', 'badge badge-dry', 'Exposed'));
+        if (item.fix_available) badges.appendChild(el('span', 'badge badge-ok', 'Patchable'));
+        else badges.appendChild(el('span', 'badge badge-neutral', 'Compensating'));
+        expTd.appendChild(badges);
+
+        const recTd = document.createElement('td');
+        recTd.append(
+          el('div', '', item.summary || ''),
+          el('div', 'muted', item.recommendation || '')
+        );
+
+        const patchTd = document.createElement('td');
+        const viewBtn = el('button', 'btn btn-sm', 'View Patch');
+        viewBtn.type = 'button';
+        viewBtn.addEventListener('click', () => openSecurityPatch(item));
+        patchTd.appendChild(viewBtn);
+
+        tr.append(
+          el('td', '', item.finding_id),
+          sevTd,
+          el('td', '', `${item.project_id} / ${item.resource_type} / ${item.resource_name}`),
+          pkgTd,
+          expTd,
+          recTd,
+          patchTd
+        );
+        cveBody.appendChild(tr);
+      });
+    }
+
+    const filteredPostures = postures.filter(matchesFilter);
+    const posBody = $('sec-posture-body');
+    posBody.replaceChildren();
+    if (!filteredPostures.length) {
+      posBody.appendChild(emptyRow(5, 'No security posture findings match the active scope and filters.'));
+    } else {
+      filteredPostures.forEach((item) => {
+        const tr = document.createElement('tr');
+        const sevTd = document.createElement('td');
+        const sevClass = item.severity === 'CRITICAL' ? 'badge badge-danger'
+          : (item.severity === 'HIGH' ? 'badge badge-dry' : 'badge badge-notify');
+        sevTd.append(
+          el('span', sevClass, item.severity),
+          el('div', 'muted', `Prio ${item.priority_score}`)
+        );
+        const sumTd = document.createElement('td');
+        sumTd.append(
+          el('div', '', item.summary || ''),
+          el('div', 'muted', item.recommendation || '')
+        );
+        const patchTd = document.createElement('td');
+        const viewBtn = el('button', 'btn btn-sm', 'View Patch');
+        viewBtn.type = 'button';
+        viewBtn.addEventListener('click', () => openSecurityPatch(item));
+        patchTd.appendChild(viewBtn);
+
+        tr.append(
+          el('td', '', item.finding_id),
+          sevTd,
+          el('td', '', `${item.project_id} / ${item.resource_type} / ${item.resource_name}`),
+          sumTd,
+          patchTd
+        );
+        posBody.appendChild(tr);
+      });
+    }
+  }
+
   async function loadSecurity() {
-    state.security = await api('/v1/security/summary');
+    const params = new URLSearchParams();
+    const service = ($('sec-filter-service') && $('sec-filter-service').value) || '';
+    if (service) params.set('resource_types', service);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const data = await api(`/v1/security/summary${qs}`);
+    if (!service) state.security = data;
+    renderSecurityTab(data);
   }
 
   function renderHexSvg(cells) {
@@ -1249,6 +1384,23 @@
     $('smoke-horizon').addEventListener('change', () => loadSmokeDetector().catch((e) => showBanner(e.message, true)));
     $('smoke-include-healthy').addEventListener('change', () => loadSmokeDetector().catch((e) => showBanner(e.message, true)));
     $('smoke-refresh-btn').addEventListener('click', () => loadSmokeDetector().catch((e) => showBanner(e.message, true)));
+    $('sec-filter-service').addEventListener('change', () => loadSecurity().catch((e) => showBanner(e.message, true)));
+    $('sec-filter-severity').addEventListener('change', () => loadSecurity().catch((e) => showBanner(e.message, true)));
+    $('sec-filter-fixable').addEventListener('change', () => loadSecurity().catch((e) => showBanner(e.message, true)));
+    $('sec-refresh-btn').addEventListener('click', () => loadSecurity().catch((e) => showBanner(e.message, true)));
+    $('sec-patch-close-btn').addEventListener('click', () => $('sec-patch-card').classList.add('hidden'));
+    $('sec-dispatch-btn').addEventListener('click', async () => {
+      try {
+        const svc = $('sec-filter-service').value;
+        const payload = { workflow: 'secops' };
+        if (svc) payload.resource_types = [svc];
+        const run = await api('/v1/processes', { method: 'POST', body: JSON.stringify(payload) });
+        showBanner(`CVE & Patch scan ${run.run_id}: ${run.summary}`);
+        await refreshAll();
+      } catch (err) {
+        showBanner(err.message, true);
+      }
+    });
     $('smoke-dispatch-btn').addEventListener('click', async () => {
       try {
         const svc = $('smoke-filter-service').value;
