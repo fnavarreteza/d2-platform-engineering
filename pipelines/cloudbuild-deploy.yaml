@@ -22,7 +22,7 @@ substitutions:
   _PUBLIC_LB_ENABLED: "true"
   _BOOTSTRAP_ADMIN_EMAIL: ""
   _AUTO_PROVISION_IAP_VIEWER: "false"
-  _IMAGE_TAG: v0.7.0
+  _IMAGE_TAG: v0.7.1
 
 options:
   logging: CLOUD_LOGGING_ONLY
