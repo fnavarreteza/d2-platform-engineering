@@ -7,7 +7,51 @@
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-  <div class="app-shell">
+  <section id="login-screen" class="login-screen" aria-label="Platform Sign In">
+    <div class="login-card">
+      <div class="login-header">
+        <div class="brand-mark brand-mark-lg" aria-hidden="true">D2</div>
+        <div>
+          <h1 class="login-title">Platform Engineering Cockpit</h1>
+          <p class="login-subtitle">GCP Day-2 Agentic Control Plane · Gemini + Google ADK</p>
+        </div>
+      </div>
+
+      <div class="login-session-box" aria-live="polite">
+        <div class="login-session-top">
+          <span id="login-status-pill" class="badge badge-neutral">Checking Google Cloud session...</span>
+          <span id="login-auth-method" class="muted">auth: --</span>
+        </div>
+        <div id="login-account-row" class="login-account-row hidden">
+          <div id="login-account-avatar" class="login-avatar" aria-hidden="true">G</div>
+          <div class="login-account-meta">
+            <div id="login-account-name" class="login-account-name">--</div>
+            <div id="login-account-email" class="muted">--</div>
+          </div>
+          <span id="login-account-role" class="badge badge-notify">--</span>
+        </div>
+        <p id="login-message" class="login-message muted">Verifying your Google Cloud Identity-Aware Proxy (IAP) session...</p>
+      </div>
+
+      <div class="login-actions">
+        <button id="login-enter-btn" type="button" class="btn btn-primary btn-lg" disabled>
+          Sign in with Google Cloud
+        </button>
+        <a id="login-switch-link" class="btn btn-lg hidden" href="/_gcp_iap/clear_login_cookie">
+          Switch Google Account
+        </a>
+      </div>
+
+      <div class="login-feature-strip" aria-label="Platform Capabilities">
+        <span class="login-chip">External HTTPS LB + IAP</span>
+        <span class="login-chip">Bounded Autonomy L0–L3</span>
+        <span class="login-chip">6 GCP Services</span>
+        <span class="login-chip">FinOps · Smoke · SecOps</span>
+      </div>
+    </div>
+  </section>
+
+  <div id="app-shell" class="app-shell hidden">
     <aside class="sidebar" aria-label="Console Navigation">
       <div class="brand-mark" title="GCP Day-2 Platform Engineering Cockpit">D2</div>
       <nav class="nav-rail" aria-label="Console Sections">
@@ -61,6 +105,7 @@
           <span id="auth-method-badge" class="badge badge-neutral">auth: --</span>
           <span id="current-user-label" class="user-pill">Not signed in</span>
           <button id="cockpit-refresh-btn" type="button" class="btn btn-sm">Refresh</button>
+          <button id="lock-login-btn" type="button" class="btn btn-sm">Login Page</button>
           <a id="iap-logout-link" class="btn btn-sm hidden" href="/_gcp_iap/clear_login_cookie">Switch Google Account</a>
         </div>
       </header>

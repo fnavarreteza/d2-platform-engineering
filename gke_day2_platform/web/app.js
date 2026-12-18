@@ -3,6 +3,8 @@
 
   const state = {
     me: null,
+    session: null,
+    entered: false,
     projects: [],
     selectedProjectIds: [],
     settings: null,
@@ -1362,11 +1364,88 @@
     document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
   }
 
+  function showLoginScreen() {
+    state.entered = false;
+    try { sessionStorage.removeItem('day2_console_entered'); } catch (_) {}
+    $('app-shell').classList.add('hidden');
+    $('login-screen').classList.remove('hidden');
+  }
+
+  async function enterPlatform() {
+    if (!state.me) {
+      window.location.reload();
+      return;
+    }
+    state.entered = true;
+    try { sessionStorage.setItem('day2_console_entered', '1'); } catch (_) {}
+    $('login-screen').classList.add('hidden');
+    $('app-shell').classList.remove('hidden');
+    $('auth-gate-card').classList.add('hidden');
+    $('current-user-label').textContent = `${state.me.display_name} (${state.me.role})`;
+    applyRoleVisibility();
+    try {
+      await refreshAll();
+    } catch (err) {
+      showBanner(`Unable to load console data: ${err.message}`, true);
+    }
+  }
+
+  function renderLoginState({ pillText, pillClass, authText, message, user = null, email = '', switchUrl = '', enterLabel = 'Continue to Platform', canEnter = false }) {
+    const pill = $('login-status-pill');
+    pill.textContent = pillText;
+    pill.className = `badge ${pillClass}`;
+    $('login-auth-method').textContent = authText;
+    $('login-message').textContent = message;
+
+    const acctRow = $('login-account-row');
+    if (user || email) {
+      const display = (user && user.display_name) ? user.display_name : (email || 'Google Account');
+      const addr = (user && user.email) ? user.email : email;
+      const role = (user && user.role) ? user.role : 'unauthorized';
+      $('login-account-avatar').textContent = (display || 'G').trim().charAt(0).toUpperCase();
+      $('login-account-name').textContent = display;
+      $('login-account-email').textContent = addr;
+      const roleBadge = $('login-account-role');
+      roleBadge.textContent = role;
+      roleBadge.className = `badge ${user ? 'badge-ok' : 'badge-danger'}`;
+      acctRow.classList.remove('hidden');
+    } else {
+      acctRow.classList.add('hidden');
+    }
+
+    const enterBtn = $('login-enter-btn');
+    enterBtn.textContent = enterLabel;
+    enterBtn.disabled = false;
+    enterBtn.dataset.canEnter = canEnter ? '1' : '0';
+
+    const switchLink = $('login-switch-link');
+    if (switchUrl) {
+      switchLink.href = switchUrl;
+      switchLink.classList.remove('hidden');
+    } else {
+      switchLink.classList.add('hidden');
+    }
+  }
+
   async function init() {
     wireEvents();
+    $('login-enter-btn').addEventListener('click', () => {
+      if ($('login-enter-btn').dataset.canEnter === '1') {
+        enterPlatform();
+      } else {
+        window.location.reload();
+      }
+    });
+    const lockBtn = $('lock-login-btn');
+    if (lockBtn) {
+      lockBtn.addEventListener('click', () => showLoginScreen());
+    }
+
     try {
       const session = await api('/v1/auth/session');
-      $('auth-method-badge').textContent = authMethodLabel(session.auth_method);
+      state.session = session;
+      const authText = authMethodLabel(session.auth_method);
+      $('auth-method-badge').textContent = authText;
       const logoutLink = $('iap-logout-link');
       if (session.iap_logout_url) {
         logoutLink.href = session.iap_logout_url;
@@ -1374,33 +1453,54 @@
       } else {
         logoutLink.classList.add('hidden');
       }
+
       if (!session.authorized || !session.user) {
         $('current-user-label').textContent = session.email ? `${session.email} (unauthorized)` : 'Unauthorized';
-        showAuthGate(
-          'Google Account Not Authorized for Console',
-          `Signed in as ${session.email || 'unknown Google account'}, but this account is not yet enabled in the Day-2 Console RBAC directory. Ask an admin to add ${session.email || 'your email'} under Users & Essential Contacts (or set bootstrap_admin_email / auto_provision_iap_viewer).`,
-          session.iap_logout_url || ''
-        );
+        const msg = `Signed in as ${session.email || 'unknown Google account'}, but this account is not yet enabled in the Day-2 Console RBAC directory. Ask an admin to add ${session.email || 'your email'} under Users & Essential Contacts (or set bootstrap_admin_email / auto_provision_iap_viewer).`;
+        renderLoginState({
+          pillText: 'Account Not Authorized',
+          pillClass: 'badge-danger',
+          authText,
+          message: msg,
+          email: session.email || '',
+          switchUrl: session.iap_logout_url || '',
+          enterLabel: 'Retry Sign-In',
+          canEnter: false,
+        });
+        showAuthGate('Google Account Not Authorized for Console', msg, session.iap_logout_url || '');
         return;
       }
-      $('auth-gate-card').classList.add('hidden');
+
       state.me = session.user;
-      $('current-user-label').textContent = `${state.me.display_name} (${state.me.role})`;
-      applyRoleVisibility();
+      renderLoginState({
+        pillText: 'Google Cloud Session Verified',
+        pillClass: 'badge-ok',
+        authText,
+        message: 'Your Google Cloud identity is verified and authorized. Click below to enter the Platform Engineering Cockpit.',
+        user: session.user,
+        switchUrl: session.iap_logout_url || '',
+        enterLabel: 'Enter Platform',
+        canEnter: true,
+      });
+
+      let alreadyEntered = false;
+      try { alreadyEntered = sessionStorage.getItem('day2_console_entered') === '1'; } catch (_) {}
+      if (alreadyEntered) {
+        await enterPlatform();
+      }
     } catch (err) {
       $('auth-method-badge').textContent = 'auth: unauthenticated';
       $('current-user-label').textContent = 'Unauthenticated';
-      showAuthGate(
-        'Google Cloud Sign-In Required',
-        `Unable to establish an authenticated Google Cloud IAP session (${err.message}). If this deployment sits behind the External HTTPS Load Balancer, click Sign in / Retry to authenticate with your Google account.`
-      );
-      showBanner(`Unable to load console: ${err.message}`, true);
-      return;
-    }
-    try {
-      await refreshAll();
-    } catch (err) {
-      showBanner(`Unable to load console data: ${err.message}`, true);
+      const msg = `Unable to establish an authenticated Google Cloud IAP session (${err.message}). Click Sign in with Google Cloud to authenticate via the External HTTPS Load Balancer.`;
+      renderLoginState({
+        pillText: 'Sign-In Required',
+        pillClass: 'badge-dry',
+        authText: 'auth: unauthenticated',
+        message: msg,
+        enterLabel: 'Sign in with Google Cloud',
+        canEnter: false,
+      });
+      showAuthGate('Google Cloud Sign-In Required', msg);
     }
   }
 
