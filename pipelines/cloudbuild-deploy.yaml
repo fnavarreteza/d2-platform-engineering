@@ -1,28 +1,14 @@
 # Redeploy pipeline for rolling out updated images AFTER Terraform has created
 # the Artifact Registry repository, day2-adk-observer SA, and Cloud Run service.
+# Uses `gcloud run services update --image=...` so all Terraform-managed Cloud Run
+# args (--bootstrap_admin_email, --scope_type, --execution_mode, etc.), ingress,
+# service account, and env vars (ADMIN_REPORT_TOPIC, IAP_PROJECT_NUMBER,
+# ALLOWED_OIDC_EMAILS) are preserved without needing to repeat 18 substitutions.
 substitutions:
   _REGION: us-central1
   _REPO: gke-day2-platform
   _SERVICE: gke-day2-adk-runtime
-  _SERVICE_ACCOUNT: day2-adk-observer
-  _AUTONOMY_LEVEL: L0
-  _EXECUTION_MODE: notification_only
-  _SCOPE_TYPE: single_project
-  _TARGET_PROJECT_IDS: ""
-  _FOLDER_ID: ""
-  _ORGANIZATION_ID: ""
-  _RESOURCE_TYPES: gke,cloud_run,cloud_sql,gce,dataproc,vertex_ai
-  _CLUSTER_MODE: memory
-  _INVENTORY_MODE: memory
-  _CONTACTS_MODE: gcp
-  _SECURITY_MODE: memory
-  _TELEMETRY_MODE: memory
-  _INGRESS: internal-and-cloud-load-balancing
-  _AUTH_MODE: iap_strict
-  _PUBLIC_LB_ENABLED: "true"
-  _BOOTSTRAP_ADMIN_EMAIL: ""
-  _AUTO_PROVISION_IAP_VIEWER: "false"
-  _IMAGE_TAG: v0.8.0
+  _IMAGE_TAG: v0.8.1
 
 options:
   logging: CLOUD_LOGGING_ONLY
@@ -53,21 +39,18 @@ steps:
       - push
       - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/adk-runtime:${_IMAGE_TAG}
 
-  # 4. Update Cloud Run revision (uses ^##^ so comma-separated flags stay intact)
+  # 4. Roll a new Cloud Run revision with the new image while preserving all
+  #    existing Terraform-managed args, env vars, ingress, and service account.
   - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     id: deploy-cloud-run
     entrypoint: gcloud
     args:
       - run
-      - deploy
+      - services
+      - update
       - ${_SERVICE}
       - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/adk-runtime:${_IMAGE_TAG}
       - --region=${_REGION}
-      - --service-account=${_SERVICE_ACCOUNT}@${PROJECT_ID}.iam.gserviceaccount.com
-      - --ingress=${_INGRESS}
-      - --no-allow-unauthenticated
-      - --update-env-vars=GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${_REGION}
-      - --args=^##^--mode=server##--autonomy_level=${_AUTONOMY_LEVEL}##--execution_mode=${_EXECUTION_MODE}##--scope_type=${_SCOPE_TYPE}##--target_project_ids=${_TARGET_PROJECT_IDS}##--folder_id=${_FOLDER_ID}##--organization_id=${_ORGANIZATION_ID}##--resource_types=${_RESOURCE_TYPES}##--cluster_mode=${_CLUSTER_MODE}##--inventory_mode=${_INVENTORY_MODE}##--contacts_mode=${_CONTACTS_MODE}##--security_mode=${_SECURITY_MODE}##--telemetry_mode=${_TELEMETRY_MODE}##--default_project_id=${PROJECT_ID}##--auth_mode=${_AUTH_MODE}##--bootstrap_admin_email=${_BOOTSTRAP_ADMIN_EMAIL}##--invoker_sa_email=day2-adk-invoker@${PROJECT_ID}.iam.gserviceaccount.com##--auto_provision_iap_viewer=${_AUTO_PROVISION_IAP_VIEWER}##--public_lb_enabled=${_PUBLIC_LB_ENABLED}
       - --quiet
 
 images:

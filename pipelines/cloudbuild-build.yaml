@@ -3,7 +3,7 @@
 substitutions:
   _REGION: us-central1
   _REPO: gke-day2-platform
-  _IMAGE_TAG: v0.8.0
+  _IMAGE_TAG: v0.8.1
 
 options:
   logging: CLOUD_LOGGING_ONLY

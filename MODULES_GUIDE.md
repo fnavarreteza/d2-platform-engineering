@@ -1,4 +1,4 @@
-# Solution & Modules Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.8.0`)
+# Solution & Modules Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.8.1`)
 
 This document explains **why** the platform exists, **how** its layers fit together, and the exact **purpose, inputs, outputs, GCP integrations, and extension seams** of every module and file in the repository.
 
@@ -78,7 +78,7 @@ Each external GCP dependency is isolated behind a Python `Protocol` so teams can
 
 ---
 
-## 3. Master File Catalog (46 Repository Files)
+## 3. Master File Catalog (47 Repository Files)
 
 | Path | Layer | Role / Purpose |
 | :--- | :--- | :--- |
@@ -112,7 +112,8 @@ Each external GCP dependency is isolated behind a Python `Protocol` so teams can
 | `terraform/terraform.tfvars.example` | IaC example | Starting variable file configured for a safe `single_project` + `L0` + `dry_run` + `memory` + External LB/IAP first deploy. |
 | `pipelines/Dockerfile` | Container build | Slim Python 3.12 container copying `requirements.txt` and the full `gke_day2_platform/` package, launching `python -m gke_day2_platform.server`. |
 | `pipelines/cloudbuild-build.yaml` | CI/CD build | Initial pipeline (OPA check + Docker build + Artifact Registry push) used before full `terraform apply` to prevent Cloud Run `Error 409` conflicts. |
-| `pipelines/cloudbuild-deploy.yaml` | CI/CD deploy | Subsequent redeploy pipeline rebuilding/pushing the image and updating Cloud Run v2 using `--args=^##^...` and `--ingress=${_INGRESS}` (`internal-and-cloud-load-balancing`). |
+| `pipelines/cloudbuild-deploy.yaml` | CI/CD deploy | Subsequent redeploy pipeline rebuilding/pushing the image and running `gcloud run services update --image=...` to preserve all Terraform-managed args, env vars, ingress, and service account. |
+| `scripts/deploy.sh` | Deploy automation | Cloud Shell-hardened CLI helper for `--check` preflight verification, `--app` fast redeploys, automatic staging bucket + builder IAM setup, `--infra`/`--full` Terraform (`-parallelism=1`), and `--rollback`. |
 | `pipelines/cloudbuild-day2-audit.yaml` | Scheduled audit | Optional Cloud Build job that invokes `POST /v1/day2/run` in `notification_only` mode with an OIDC identity token. |
 | `.github/workflows/day2-ci.yml` | PR CI | GitHub Actions workflow running `pytest -v tests/`, `opa check`, `terraform fmt -check`, and `terraform validate`. |
 | `requirements.txt` | Dependencies | Pinned minimum Python package versions (`google-adk`, `google-genai`, `google-auth`, Cloud SDKs for Asset Inventory, Essential Contacts, SCC v1, Artifact Analysis, and Monitoring v3, `fastapi`, `uvicorn`, `pydantic`, `absl-py`, `immutabledict`, `kubernetes`). |
