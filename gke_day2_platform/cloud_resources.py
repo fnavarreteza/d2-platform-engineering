@@ -463,7 +463,17 @@ class GcpCloudAssetDataSource:
         ','.join(target_types),
     )
     snapshots: list[models.CloudResourceSnapshot] = []
-    for item in self._ensure_client().search_all_resources(request=request):
+    try:
+      items = list(self._ensure_client().search_all_resources(request=request))
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+      logging.warning(
+          'Cloud Asset Inventory search failed for project=%s (%s); '
+          'skipping project resources.',
+          project_id,
+          exc,
+      )
+      return ()
+    for item in items:
       res_type = _RESOURCE_BY_ASSET_TYPE.get(item.asset_type)
       if res_type is None:
         continue
