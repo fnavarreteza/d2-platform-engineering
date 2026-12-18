@@ -392,13 +392,47 @@
     return tr;
   }
 
+  function renderFindingsCell(run) {
+    const td = document.createElement('td');
+    const qty = Number(run.finding_count || 0);
+    const sev = run.severity_counts || {};
+    const crit = Number(sev.critical || 0);
+    const high = Number(sev.high || 0);
+    const med = Number(sev.medium || 0);
+    const low = Number(sev.low || 0);
+    let badgeClass = 'badge badge-ok';
+    if (crit > 0) badgeClass = 'badge badge-danger';
+    else if (high > 0) badgeClass = 'badge badge-dry';
+    else if (qty > 0) badgeClass = 'badge badge-notify';
+    td.appendChild(el('span', badgeClass, `${qty} finding${qty === 1 ? '' : 's'}`));
+    if (qty > 0) {
+      const parts = [];
+      if (crit > 0) parts.push(`${crit} crit`);
+      if (high > 0) parts.push(`${high} high`);
+      if (med > 0) parts.push(`${med} med`);
+      if (low > 0) parts.push(`${low} low`);
+      if (parts.length) {
+        td.appendChild(el('div', 'muted', parts.join(' · ')));
+      }
+    }
+    return td;
+  }
+
+  function makePdfLink(run, label) {
+    const link = el('a', 'btn btn-primary btn-sm', label);
+    link.href = run.pdf_report_url || `/v1/processes/${encodeURIComponent(run.run_id)}/report.pdf`;
+    link.setAttribute('download', `day2-run-${run.run_id}-report.pdf`);
+    link.title = 'Download Executive & SRE Lead PDF Report';
+    return link;
+  }
+
   async function loadProcesses() {
     const data = await api('/v1/processes');
     state.processes = data.processes || [];
     const body = $('processes-body');
     body.replaceChildren();
     if (!data.processes.length) {
-      body.appendChild(emptyRow(8, 'No process runs yet. Launch a workflow above.'));
+      body.appendChild(emptyRow(9, 'No process runs yet. Launch a workflow above.'));
       return;
     }
     data.processes.forEach((run) => {
@@ -408,6 +442,15 @@
         : (run.scope_type === 'folder'
           ? `folder/${run.folder_id} (${run.target_project_ids.length})`
           : (run.target_project_ids || []).join(', '));
+      const summaryTd = document.createElement('td');
+      summaryTd.append(
+        el('div', '', run.summary || '--'),
+        el(
+          'div',
+          'muted',
+          `${Number(run.finding_count || 0)} finding(s) · ${Number(run.remediation_count || 0)} remediation(s) · ${(run.report_ids || []).length} report(s)`
+        )
+      );
       tr.append(
         el('td', '', run.run_id),
         el('td', '', scopeLabel),
@@ -415,11 +458,14 @@
         el('td', '', run.workflow),
         (() => { const td = document.createElement('td'); td.appendChild(el('span', modeBadgeClass(run.execution_mode), run.execution_mode)); return td; })(),
         (() => { const td = document.createElement('td'); td.appendChild(el('span', statusBadgeClass(run.status), run.status)); return td; })(),
-        el('td', '', run.summary),
+        renderFindingsCell(run),
+        summaryTd,
         (() => {
           const td = document.createElement('td');
+          const wrap = el('div', 'actions');
+          wrap.appendChild(makePdfLink(run, 'Download PDF'));
           if (hasRole('operator') && (run.status === 'queued' || run.status === 'running')) {
-            const btn = el('button', 'btn btn-danger', 'Cancel');
+            const btn = el('button', 'btn btn-danger btn-sm', 'Cancel');
             btn.type = 'button';
             btn.addEventListener('click', async () => {
               try {
@@ -430,8 +476,9 @@
                 showBanner(err.message, true);
               }
             });
-            td.appendChild(btn);
+            wrap.appendChild(btn);
           }
+          td.appendChild(wrap);
           return td;
         })()
       );
@@ -973,7 +1020,7 @@
     runsBody.replaceChildren();
     const recentRuns = state.processes.slice(0, 6);
     if (!recentRuns.length) {
-      runsBody.appendChild(emptyRow(6, 'No workflow runs yet. Click "Run Full Audit" to launch.'));
+      runsBody.appendChild(emptyRow(7, 'No workflow runs yet. Click "Run Full Audit" to launch.'));
     } else {
       recentRuns.forEach((run) => {
         const tr = document.createElement('tr');
@@ -981,13 +1028,16 @@
         modeTd.appendChild(el('span', modeBadgeClass(run.execution_mode), run.execution_mode));
         const stTd = document.createElement('td');
         stTd.appendChild(el('span', statusBadgeClass(run.status), run.status));
+        const pdfTd = document.createElement('td');
+        pdfTd.appendChild(makePdfLink(run, 'PDF'));
         tr.append(
           el('td', '', run.run_id),
           el('td', '', run.workflow),
           el('td', '', `${run.scope_type} (${(run.target_project_ids || []).length})`),
           modeTd,
           stTd,
-          el('td', '', String(run.finding_count || 0))
+          renderFindingsCell(run),
+          pdfTd
         );
         runsBody.appendChild(tr);
       });

@@ -29,6 +29,7 @@ from gke_day2_platform import contacts
 from gke_day2_platform import gke_tools
 from gke_day2_platform import guardrails
 from gke_day2_platform import models
+from gke_day2_platform import pdf_report
 from gke_day2_platform import security
 from gke_day2_platform import smoke_detector
 from gke_day2_platform import store
@@ -1855,6 +1856,20 @@ def build_fastapi_app(
     return {'status': 'deleted'}
 
   # --- Processes ---
+  def _serialize_process_with_metrics(
+      run: models.ProcessRun,
+  ) -> dict[str, object]:
+    payload = store.serialize_dataclass(run)
+    run_findings = state.list_findings(run_id=run.run_id)
+    run_rems = [r for r in state.list_remediations() if r.run_id == run.run_id]
+    payload['finding_count'] = max(len(run_findings), int(run.finding_count or 0))
+    payload['severity_counts'] = pdf_report.summarize_finding_severities(
+        run_findings
+    )
+    payload['remediation_count'] = len(run_rems)
+    payload['pdf_report_url'] = f'/v1/processes/{run.run_id}/report.pdf'
+    return payload
+
   @api.get('/v1/processes')
   def list_processes(
       request: fastapi.Request, project_id: str = ''
@@ -1866,7 +1881,9 @@ def build_fastapi_app(
     if user.role != models.UserRole.ADMIN:
       allowed = set(user.assigned_projects)
       runs = tuple(r for r in runs if set(r.target_project_ids) <= allowed)
-    return {'processes': [store.serialize_dataclass(r) for r in runs]}
+    return {
+        'processes': [_serialize_process_with_metrics(r) for r in runs]
+    }
 
   @api.post('/v1/processes', status_code=201)
   def trigger_process(
@@ -1890,7 +1907,53 @@ def build_fastapi_app(
     run = _run_deterministic_workflow(
         req, normalized, resolved_projects, res_types, actor, toolset, gate, state
     )
-    return store.serialize_dataclass(run)
+    return _serialize_process_with_metrics(run)
+
+  @api.get('/v1/processes/{run_id}/report.pdf')
+  def export_process_pdf(
+      run_id: str, request: fastapi.Request
+  ) -> fastapi.Response:
+    user = require_user(request, _ALL_ROLES)
+    run = state.get_process(run_id)
+    if run is None:
+      raise fastapi.HTTPException(status_code=404, detail='Process not found.')
+    for pid in run.target_project_ids:
+      _check_project_access(user, pid)
+    _sync_toolset_reports(toolset, state)
+    findings = state.list_findings(run_id=run_id)
+    remediations = tuple(
+        r for r in state.list_remediations() if r.run_id == run_id
+    )
+    reports = tuple(
+        rep
+        for rid in run.report_ids
+        if (rep := state.get_report(rid)) is not None
+    )
+    pdf_bytes = pdf_report.build_run_pdf_report(
+        run=run,
+        findings=findings,
+        remediations=remediations,
+        reports=reports,
+        autonomy_level=gate.autonomy_level.value,
+        generated_by=user.email,
+    )
+    safe_id = re.sub(r'[^A-Za-z0-9._-]', '_', run_id)
+    gate.record_audit(
+        agent_name=user.email,
+        tool_name='process:export_pdf',
+        allowed=True,
+        summary=f'run={run_id} findings={len(findings)}',
+    )
+    return fastapi.Response(
+        content=pdf_bytes,
+        media_type='application/pdf',
+        headers={
+            'Content-Disposition': (
+                f'attachment; filename="day2-run-{safe_id}-report.pdf"'
+            ),
+            'Cache-Control': 'no-store',
+        },
+    )
 
   @api.post('/v1/processes/{run_id}/cancel')
   def cancel_process(

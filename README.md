@@ -1,4 +1,4 @@
-# GCP Day-2 Agentic Engineering Platform (`v0.8.4`)
+# GCP Day-2 Agentic Engineering Platform (`v0.9.0`)
 
 Brownfield-first Day-2 engineering control plane for existing **GKE**, **Cloud Run**, **Cloud SQL**, **GCE**, **Dataproc**, and **Vertex AI** workloads across a **single project**, **multiple projects** (selectable via organization project checkboxes in the UI), a **GCP folder**, or an **entire Google Cloud organization**—with **no GKE cluster required at deploy time** and **zero default service accounts** (dedicated `day2-adk-builder`, `day2-adk-observer`, and `day2-adk-invoker` SAs). Built with **Gemini**, **Google Agent Development Kit (ADK)**, **Cloud Asset Inventory v1**, **Essential Contacts v1**, **Security Command Center v1**, **Artifact Analysis**, **Cloud Monitoring v3**, **FastAPI**, **OPA (Rego)**, **Terraform**, and **Cloud Run v2**.
 
@@ -20,7 +20,7 @@ Brownfield-first Day-2 engineering control plane for existing **GKE**, **Cloud R
 - [SPEC.md](SPEC.md) — Architecture, scope & multi-service data model, 3-mode decision table, Essential Contacts mapping, REST API & RBAC contract, rollout plan, KPIs, and hardening backlog.
 - [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) — End-to-end initial bootstrap order (`single_project`, `multi_project`, `folder`, and `organization`), API enablement, Cloud Build pipelines, Terraform IAM, troubleshooting, and teardown.
 - [REDEPLOY_GUIDE.md](REDEPLOY_GUIDE.md) — Step-by-step guide for redeploying code/UI updates, Terraform changes, full release upgrades, verification, and instant Cloud Run rollbacks.
-- [MODULES_GUIDE.md](MODULES_GUIDE.md) — Plain-language overview of the solution's purpose, complete 47-file catalog, module-by-module responsibilities, end-to-end request flows, and production extension seams.
+- [MODULES_GUIDE.md](MODULES_GUIDE.md) — Plain-language overview of the solution's purpose, complete 48-file catalog, module-by-module responsibilities, end-to-end request flows, and production extension seams.
 
 ## Repository Layout
 

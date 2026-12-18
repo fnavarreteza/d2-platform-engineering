@@ -1,4 +1,4 @@
-# Solution & Modules Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.8.4`)
+# Solution & Modules Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.9.0`)
 
 This document explains **why** the platform exists, **how** its layers fit together, and the exact **purpose, inputs, outputs, GCP integrations, and extension seams** of every module and file in the repository.
 
@@ -78,7 +78,7 @@ Each external GCP dependency is isolated behind a Python `Protocol` so teams can
 
 ---
 
-## 3. Master File Catalog (47 Repository Files)
+## 3. Master File Catalog (48 Repository Files)
 
 | Path | Layer | Role / Purpose |
 | :--- | :--- | :--- |
@@ -101,7 +101,8 @@ Each external GCP dependency is isolated behind a Python `Protocol` so teams can
 | `gke_day2_platform/guardrails.py` | Governance | `PolicyGate` enforcing `L0`–`L3` levels, blast-radius cap, dry-run lock, `tier-0` approval, task-scoped `ContextVar` mode override, `Day2Audit` logging, and ADK `before_tool_callback`. |
 | `gke_day2_platform/gke_tools.py` | Tool layer | `GkeDay2Toolset` exposing 22 typed methods shared by ADK agents and FastAPI endpoints, plus `ClusterDataSource` and `AdminNotifier` protocols/implementations. |
 | `gke_day2_platform/agents.py` | Multi-agent graph | `build_day2_platform_agent()` constructing `day2_orchestrator` and 5 sub-agents/pipelines with Gemini Flash/Pro model tiering. |
-| `gke_day2_platform/server.py` | Runtime & API | Hybrid `absl.app` CLI runner and FastAPI HTTP server with `GoogleAuthVerifier` (`iap_strict` IAP JWT / OIDC verification), RBAC, `/v1/auth/session`, `/v1/day2/pubsub`, deterministic workflow runner, and static UI routes. |
+| `gke_day2_platform/server.py` | Runtime & API | Hybrid `absl.app` CLI runner and FastAPI HTTP server with `GoogleAuthVerifier` (`iap_strict` IAP JWT / OIDC verification), RBAC, `/v1/auth/session`, `/v1/day2/pubsub`, `/v1/processes/{run_id}/report.pdf`, deterministic workflow runner, and static UI routes. |
+| `gke_day2_platform/pdf_report.py` | Executive & SRE PDF | Generates multi-page C-Level Executive & SRE Lead PDF run reports via ReportLab (KPI callouts, risk posture, domain/project tables, prioritized findings register, remediation/patch queue, and governance metadata). |
 | `gke_day2_platform/web/index.html` | Web console | Zero-CDN 7-tab management console markup with Google IAP session badge, account switch link, and auth gate card. |
 | `gke_day2_platform/web/styles.css` | Web console | Minimal responsive styling for KPI cards, tables, mode/status badges, auth gate banner, capability pill rows, and inline SVG sparklines. |
 | `gke_day2_platform/web/app.js` | Web console | Vanilla JS API client checking `/v1/auth/session` and constructing all DOM nodes with `document.createElement` / `textContent` and `createElementNS` (never `innerHTML` for API data). |
