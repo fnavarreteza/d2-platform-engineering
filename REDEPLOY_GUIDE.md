@@ -1,4 +1,4 @@
-# Redeployment & Upgrade Guide (`v0.11.0`)
+# Redeployment & Upgrade Guide (`v0.11.1`)
 
 Use this guide whenever you pull new releases or make code, UI, policy, or infrastructure changes to an **already deployed** GCP Day-2 Agentic Engineering Platform.
 
@@ -37,7 +37,7 @@ chmod +x scripts/deploy.sh
 | `./scripts/deploy.sh --check` | Read-only verification of Cloud Shell, `gcloud` auth, APIs, builder SA, staging bucket, and Cloud Run |
 | `./scripts/deploy.sh --dry-run` | Runs preflight checks and prints the exact deploy commands without executing mutations |
 | `./scripts/deploy.sh` | Fast Code/UI redeploy using the latest git tag (prompts for approval before deploying) |
-| `./scripts/deploy.sh --tag v0.11.0` | Deploy a specific image tag |
+| `./scripts/deploy.sh --tag v0.11.1` | Deploy a specific image tag |
 | `./scripts/deploy.sh --infra` | Run Terraform `fmt`/`validate`/`plan`/`apply` with Cloud Shell `-parallelism=1` safeguards |
 | `./scripts/deploy.sh --full` | Build & push image (`cloudbuild-build.yaml`) + Cloud Shell-safe Terraform apply |
 | `./scripts/deploy.sh --rollback` | List recent Cloud Run revisions (pass `--rollback <REVISION>` to shift 100% traffic back) |
@@ -55,7 +55,7 @@ git pull origin main
 export PROJECT_ID="<your-gcp-project-id>"
 export REGION="us-central1"
 export REPO_NAME="gke-day2-platform"
-export IMAGE_TAG="v0.11.0"
+export IMAGE_TAG="v0.11.1"
 export BUILDER_SA_RESOURCE="projects/${PROJECT_ID}/serviceAccounts/day2-adk-builder@${PROJECT_ID}.iam.gserviceaccount.com"
 export BUILD_STAGING_BUCKET="${PROJECT_ID}-day2-build-staging"
 

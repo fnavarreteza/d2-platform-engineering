@@ -1,4 +1,4 @@
-# Solution & Modules Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.11.0`)
+# Solution & Modules Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.11.1`)
 
 This document explains **why** the platform exists, **how** its layers fit together, and the exact **purpose, inputs, outputs, GCP integrations, and extension seams** of every module and file in the repository.
 
@@ -78,7 +78,7 @@ Each external GCP dependency is isolated behind a Python `Protocol` so teams can
 
 ---
 
-## 3. Master File Catalog (48 Repository Files)
+## 3. Master File Catalog (49 Repository Files)
 
 | Path | Layer | Role / Purpose |
 | :--- | :--- | :--- |
@@ -107,6 +107,7 @@ Each external GCP dependency is isolated behind a Python `Protocol` so teams can
 | `gke_day2_platform/web/styles.css` | Web console | Minimal responsive styling for KPI cards, tables, mode/status badges, auth gate banner, capability pill rows, and inline SVG sparklines. |
 | `gke_day2_platform/web/app.js` | Web console | Vanilla JS API client checking `/v1/auth/session` and constructing all DOM nodes with `document.createElement` / `textContent` and `createElementNS` (never `innerHTML` for API data). |
 | `policies/day2_guardrails.rego` | Policy as Code | OPA v1 Rego policy mirroring `guardrails.py` (supported resource types, per-action autonomy tier, blast radius, Tier-0 lock, and 3-mode dispositions). |
+| `firestore.rules` | Database Security | Deny-all client Firestore Security Rules (`allow read, write: if false`) ensuring only server-side IAM (`day2-adk-observer` with `roles/datastore.user`) can access Firestore. |
 | `terraform/main.tf` | IaC | Provisions Artifact Registry, **three dedicated user-managed SAs** (`day2-adk-builder`, `day2-adk-observer`, `day2-adk-invoker`), Pub/Sub topics & push subscription (`/v1/day2/pubsub`), Cloud Run v2 runtime (`INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER`), **Global External HTTPS Application Load Balancer + Serverless NEG + Google Cloud IAP**, and daily `notification_only` Cloud Scheduler job. |
 | `terraform/variables.tf` | IaC | Input variables and validation blocks (`scope_type`, `resource_types`, `autonomy_level`, `execution_mode`, `enable_public_lb`, `ui_domain`, `iap_allowed_members`, `auth_mode`, `bootstrap_admin_email`, `auto_provision_iap_viewer`, etc.). |
 | `terraform/outputs.tf` | IaC | Exports `public_ui_url`, `public_lb_ip`, `ui_domain`, `iap_backend_service_name`, `iap_expected_audience`, `iap_service_agent`, `runtime_url`, `builder_service_account`, `builder_service_account_resource`, `observer_service_account`, `events_topic`, and `admin_reports_topic`. |

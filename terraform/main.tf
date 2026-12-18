@@ -169,11 +169,12 @@ resource "google_pubsub_topic" "day2_admin_reports" {
 
 # 3b. Cloud Firestore Native Mode database (Always Free tier eligible on (default))
 resource "google_firestore_database" "day2_state" {
-  count       = var.state_mode == "firestore" ? 1 : 0
-  project     = var.project_id
-  name        = var.firestore_database
-  location_id = var.region
-  type        = "FIRESTORE_NATIVE"
+  count                   = var.state_mode == "firestore" ? 1 : 0
+  project                 = var.project_id
+  name                    = var.firestore_database
+  location_id             = var.region
+  type                    = "FIRESTORE_NATIVE"
+  delete_protection_state = "DELETE_PROTECTION_ENABLED"
 }
 
 # 4. Cloud Run v2 runtime hosting the FastAPI API, Web Console, and ADK Orchestrator

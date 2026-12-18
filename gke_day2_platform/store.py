@@ -5,11 +5,78 @@ from __future__ import annotations
 from collections.abc import Iterable
 import dataclasses
 import datetime
+import hashlib
 import logging
+import re
 from typing import Any, Protocol
 import uuid
 
 from gke_day2_platform import models
+
+_SENSITIVE_KEY_RE = re.compile(
+    r'(secret|password|passwd|token|api[_-]?key|private[_-]?key|'
+    r'credential|authorization|cookie|session[_-]?key)',
+    re.IGNORECASE,
+)
+_SAFE_DOC_ID_RE = re.compile(r'^[A-Za-z0-9._:@-]{1,120}$')
+_PERSISTABLE_CONFIG_KEYS = frozenset({
+    'autonomy_level',
+    'execution_mode',
+    'max_blast_radius_ratio',
+    'min_confidence',
+    'scope_type',
+    'target_project_ids',
+    'folder_id',
+    'organization_id',
+    'enabled_resource_types',
+    'default_project_id',
+})
+_MAX_STRING_LEN = 16000
+_MAX_NESTING_DEPTH = 8
+
+
+def _safe_doc_id(raw: str, prefix: str = 'doc') -> str:
+  """Prevents Firestore path traversal or invalid document IDs."""
+  cleaned = (raw or '').strip()
+  if (
+      cleaned
+      and cleaned not in ('.', '..')
+      and '..' not in cleaned
+      and '/' not in cleaned
+      and _SAFE_DOC_ID_RE.match(cleaned)
+  ):
+    return cleaned
+  digest = hashlib.sha256(cleaned.encode('utf-8')).hexdigest()[:24]
+  return f'{prefix}-{digest}'
+
+
+def _contact_override_doc_id(project_id: str, email: str) -> str:
+  key = f'{project_id.strip().lower()}::{email.strip().lower()}'
+  digest = hashlib.sha256(key.encode('utf-8')).hexdigest()[:32]
+  return f'ov-{digest}'
+
+
+def _sanitize_for_storage(value: object, *, _depth: int = 0) -> object:
+  """Redacts secret-like keys and bounds payload size/depth before DB writes."""
+  if _depth > _MAX_NESTING_DEPTH:
+    return '[TRUNCATED_DEPTH]'
+  if isinstance(value, dict):
+    out: dict[str, object] = {}
+    for k, v in value.items():
+      key_str = str(k)
+      if _SENSITIVE_KEY_RE.search(key_str):
+        out[key_str] = '[REDACTED]'
+      else:
+        out[key_str] = _sanitize_for_storage(v, _depth=_depth + 1)
+    return out
+  if isinstance(value, (list, tuple)):
+    return [_sanitize_for_storage(v, _depth=_depth + 1) for v in value]
+  if isinstance(value, str):
+    cleaned = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', value)
+    if len(cleaned) > _MAX_STRING_LEN:
+      return cleaned[:_MAX_STRING_LEN] + '...[TRUNCATED]'
+    return cleaned
+  return value
 
 
 class PlatformStateStore(Protocol):
@@ -86,6 +153,25 @@ class PlatformStateStore(Protocol):
   ) -> tuple[models.RemediationRecord, ...]:
     ...
 
+  def get_runtime_config(self) -> dict[str, Any] | None:
+    ...
+
+  def save_runtime_config(
+      self, config: dict[str, Any], *, updated_by: str = ''
+  ) -> dict[str, Any]:
+    ...
+
+  def list_contact_overrides(self) -> tuple[models.EssentialContact, ...]:
+    ...
+
+  def save_contact_override(
+      self, contact: models.EssentialContact
+  ) -> models.EssentialContact:
+    ...
+
+  def delete_contact_override(self, project_id: str, email: str) -> bool:
+    ...
+
 
 class InMemoryStateStore:
   """In-memory MVP state store replaceable by Cloud SQL or Firestore."""
@@ -102,6 +188,8 @@ class InMemoryStateStore:
     self._findings: list[models.FindingRecord] = []
     self._reports: dict[str, models.AdminReportDict] = {}
     self._remediations: dict[str, models.RemediationRecord] = {}
+    self._runtime_config: dict[str, Any] | None = None
+    self._contact_overrides: dict[str, models.EssentialContact] = {}
 
   def list_users(self) -> tuple[models.ConsoleUser, ...]:
     return tuple(self._users.values())
@@ -218,13 +306,46 @@ class InMemoryStateStore:
     ]
     return tuple(reversed(items))
 
+  def get_runtime_config(self) -> dict[str, Any] | None:
+    return dict(self._runtime_config) if self._runtime_config else None
+
+  def save_runtime_config(
+      self, config: dict[str, Any], *, updated_by: str = ''
+  ) -> dict[str, Any]:
+    filtered = {
+        k: _sanitize_for_storage(_normalize_value(v))
+        for k, v in config.items()
+        if k in _PERSISTABLE_CONFIG_KEYS
+    }
+    filtered['_updated_at_utc'] = utc_now_iso()
+    if updated_by:
+      filtered['_updated_by'] = updated_by.strip().lower()
+    self._runtime_config = filtered
+    return dict(filtered)
+
+  def list_contact_overrides(self) -> tuple[models.EssentialContact, ...]:
+    return tuple(self._contact_overrides.values())
+
+  def save_contact_override(
+      self, contact: models.EssentialContact
+  ) -> models.EssentialContact:
+    doc_id = _contact_override_doc_id(contact.project_id, contact.email)
+    self._contact_overrides[doc_id] = contact
+    return contact
+
+  def delete_contact_override(self, project_id: str, email: str) -> bool:
+    doc_id = _contact_override_doc_id(project_id, email)
+    return self._contact_overrides.pop(doc_id, None) is not None
+
 
 class FirestoreStateStore:
   """Persistent NoSQL state store backed by Google Cloud Firestore (Native Mode).
 
   Stores console users, workflow process runs, findings, Essential Contacts
-  reports, and manual remediations across Cloud Run restarts and instances.
-  Designed to stay well within Cloud Firestore's Always Free tier.
+  reports, manual remediations, allowlisted runtime setup configuration, and
+  manual project contact overrides across Cloud Run restarts and instances.
+  Applies strict document-ID validation, secret-key redaction, and payload size
+  bounds before every write. Designed for Cloud Firestore's Always Free tier.
   """
 
   _COL_USERS = 'day2_users'
@@ -232,6 +353,9 @@ class FirestoreStateStore:
   _COL_FINDINGS = 'day2_findings'
   _COL_REPORTS = 'day2_reports'
   _COL_REMEDIATIONS = 'day2_remediations'
+  _COL_CONFIG = 'day2_config'
+  _DOC_RUNTIME_CONFIG = 'runtime_settings'
+  _COL_CONTACT_OVERRIDES = 'day2_contact_overrides'
 
   def __init__(
       self,
@@ -282,12 +406,16 @@ class FirestoreStateStore:
     return None
 
   def save_user(self, user: models.ConsoleUser) -> models.ConsoleUser:
-    payload = serialize_dataclass(user)
-    self._db().collection(self._COL_USERS).document(user.user_id).set(payload)
+    payload = _sanitize_for_storage(serialize_dataclass(user))
+    self._db().collection(self._COL_USERS).document(
+        _safe_doc_id(user.user_id, 'usr')
+    ).set(payload)
     return user
 
   def delete_user(self, user_id: str) -> bool:
-    ref = self._db().collection(self._COL_USERS).document(user_id)
+    ref = self._db().collection(self._COL_USERS).document(
+        _safe_doc_id(user_id, 'usr')
+    )
     if not ref.get().exists:
       return False
     ref.delete()
@@ -315,8 +443,10 @@ class FirestoreStateStore:
     return _deserialize_process(snap.to_dict() or {})
 
   def save_process(self, run: models.ProcessRun) -> models.ProcessRun:
-    payload = serialize_dataclass(run)
-    self._db().collection(self._COL_PROCESSES).document(run.run_id).set(payload)
+    payload = _sanitize_for_storage(serialize_dataclass(run))
+    self._db().collection(self._COL_PROCESSES).document(
+        _safe_doc_id(run.run_id, 'run')
+    ).set(payload)
     return run
 
   # --- Findings ---
@@ -331,9 +461,10 @@ class FirestoreStateStore:
     for start in range(0, len(items), chunk_size):
       batch = db.batch()
       for item in items[start : start + chunk_size]:
-        payload = serialize_dataclass(item)
-        payload['_created_at_utc'] = utc_now_iso()
-        batch.set(col.document(item.finding_id), payload)
+        payload = _sanitize_for_storage(serialize_dataclass(item))
+        if isinstance(payload, dict):
+          payload['_created_at_utc'] = utc_now_iso()
+        batch.set(col.document(_safe_doc_id(item.finding_id, 'fnd')), payload)
       batch.commit()
 
   def list_findings(
@@ -364,11 +495,11 @@ class FirestoreStateStore:
 
   # --- Reports ---
   def save_report(self, report: models.AdminReportDict) -> None:
-    payload = _normalize_value(dict(report))
+    payload = _sanitize_for_storage(_normalize_value(dict(report)))
     if isinstance(payload, dict) and '_saved_at_utc' not in payload:
       payload['_saved_at_utc'] = utc_now_iso()
     self._db().collection(self._COL_REPORTS).document(
-        report['report_id']
+        _safe_doc_id(report['report_id'], 'rep')
     ).set(payload)
 
   def get_report(self, report_id: str) -> models.AdminReportDict | None:
@@ -412,10 +543,11 @@ class FirestoreStateStore:
   def save_remediation(
       self, remediation: models.RemediationRecord
   ) -> models.RemediationRecord:
-    payload = serialize_dataclass(remediation)
-    payload['_saved_at_utc'] = utc_now_iso()
+    payload = _sanitize_for_storage(serialize_dataclass(remediation))
+    if isinstance(payload, dict):
+      payload['_saved_at_utc'] = utc_now_iso()
     self._db().collection(self._COL_REMEDIATIONS).document(
-        remediation.remediation_id
+        _safe_doc_id(remediation.remediation_id, 'rem')
     ).set(payload)
     return remediation
 
@@ -453,6 +585,81 @@ class FirestoreStateStore:
       rows.append((str(raw.get('_saved_at_utc', '')), rem))
     rows.sort(key=lambda pair: pair[0], reverse=True)
     return tuple(rem for _, rem in rows)
+
+  # --- Allowlisted Runtime Configuration (never stores auth/secrets) ---
+  def get_runtime_config(self) -> dict[str, Any] | None:
+    snap = (
+        self._db()
+        .collection(self._COL_CONFIG)
+        .document(self._DOC_RUNTIME_CONFIG)
+        .get()
+    )
+    if not snap.exists:
+      return None
+    raw = snap.to_dict() or {}
+    return {k: v for k, v in raw.items() if k in _PERSISTABLE_CONFIG_KEYS}
+
+  def save_runtime_config(
+      self, config: dict[str, Any], *, updated_by: str = ''
+  ) -> dict[str, Any]:
+    filtered = {
+        k: _sanitize_for_storage(_normalize_value(v))
+        for k, v in config.items()
+        if k in _PERSISTABLE_CONFIG_KEYS
+    }
+    filtered['_updated_at_utc'] = utc_now_iso()
+    if updated_by:
+      filtered['_updated_by'] = updated_by.strip().lower()
+    self._db().collection(self._COL_CONFIG).document(
+        self._DOC_RUNTIME_CONFIG
+    ).set(filtered)
+    return dict(filtered)
+
+  # --- Manual Essential Contact Overrides ---
+  def list_contact_overrides(self) -> tuple[models.EssentialContact, ...]:
+    out: list[models.EssentialContact] = []
+    for snap in self._db().collection(self._COL_CONTACT_OVERRIDES).stream():
+      rec = _deserialize_contact_override(snap.to_dict() or {})
+      if rec is not None:
+        out.append(rec)
+    return tuple(out)
+
+  def save_contact_override(
+      self, contact: models.EssentialContact
+  ) -> models.EssentialContact:
+    doc_id = _contact_override_doc_id(contact.project_id, contact.email)
+    payload = _sanitize_for_storage(serialize_dataclass(contact))
+    if isinstance(payload, dict):
+      payload['_saved_at_utc'] = utc_now_iso()
+    self._db().collection(self._COL_CONTACT_OVERRIDES).document(doc_id).set(
+        payload
+    )
+    return contact
+
+  def delete_contact_override(self, project_id: str, email: str) -> bool:
+    doc_id = _contact_override_doc_id(project_id, email)
+    ref = self._db().collection(self._COL_CONTACT_OVERRIDES).document(doc_id)
+    if not ref.get().exists:
+      return False
+    ref.delete()
+    return True
+
+
+def _deserialize_contact_override(
+    raw: dict[str, Any],
+) -> models.EssentialContact | None:
+  try:
+    return models.EssentialContact(
+        project_id=str(raw['project_id']),
+        email=str(raw['email']),
+        categories=tuple(str(c) for c in raw.get('categories', ())),
+        language_tag=str(raw.get('language_tag', 'en')),
+        validation_state=str(raw.get('validation_state', 'VALID')),
+        source='manual_override',
+    )
+  except Exception as exc:  # pylint: disable=broad-exception-caught
+    logging.warning('Skipping malformed Firestore contact override: %s', exc)
+    return None
 
 
 def _deserialize_user(raw: dict[str, Any]) -> models.ConsoleUser | None:

@@ -1202,6 +1202,76 @@ def build_fastapi_app(
     state = store.InMemoryStateStore(
         seed_defaults=resolved_auth_mode != models.AuthMode.IAP_STRICT
     )
+
+  # Restore persisted allowlisted runtime config & contact overrides on startup.
+  # Auth/IAP boundaries remain strictly immutable from Cloud Run startup flags.
+  try:
+    persisted_cfg = state.get_runtime_config()
+    if persisted_cfg:
+      if 'autonomy_level' in persisted_cfg and str(persisted_cfg['autonomy_level']) in _LEVEL_MAP:
+        gate.configured_level = _LEVEL_MAP[str(persisted_cfg['autonomy_level'])]
+      if 'execution_mode' in persisted_cfg:
+        try:
+          gate.execution_mode = models.ExecutionMode(str(persisted_cfg['execution_mode']))
+        except ValueError:
+          pass
+      if 'max_blast_radius_ratio' in persisted_cfg:
+        ratio = float(persisted_cfg['max_blast_radius_ratio'])
+        if 0.01 <= ratio <= 1.0:
+          gate.max_blast_radius_ratio = ratio
+      if 'min_confidence' in persisted_cfg:
+        conf = float(persisted_cfg['min_confidence'])
+        if 0.5 <= conf <= 1.0:
+          gate.min_confidence = conf
+      if 'enabled_resource_types' in persisted_cfg and isinstance(persisted_cfg['enabled_resource_types'], list):
+        try:
+          scope_cfg.enabled_resource_types = cloud_resources.parse_resource_types(
+              [str(rt) for rt in persisted_cfg['enabled_resource_types']]
+          )
+        except ValueError:
+          pass
+      if 'default_project_id' in persisted_cfg and str(persisted_cfg['default_project_id']).strip():
+        toolset.default_project_id = str(persisted_cfg['default_project_id']).strip()
+      if 'scope_type' in persisted_cfg:
+        try:
+          restored_scope = models.ScopeType(str(persisted_cfg['scope_type']))
+          restored_projects = tuple(
+              str(p).strip()
+              for p in (persisted_cfg.get('target_project_ids') or ())
+              if str(p).strip()
+          ) or scope_cfg.target_project_ids
+          restored_folder = cloud_resources.normalize_folder_id(
+              str(persisted_cfg.get('folder_id') or '')
+          )
+          restored_org = cloud_resources.normalize_organization_id(
+              str(persisted_cfg.get('organization_id') or '')
+          )
+          cloud_resources.validate_scope(
+              models.EvaluationScope(
+                  scope_type=restored_scope,
+                  project_ids=(
+                      ()
+                      if restored_scope in (models.ScopeType.FOLDER, models.ScopeType.ORGANIZATION)
+                      else restored_projects
+                  ),
+                  folder_id=restored_folder if restored_scope == models.ScopeType.FOLDER else '',
+                  organization_id=restored_org if restored_scope == models.ScopeType.ORGANIZATION else '',
+              )
+          )
+          scope_cfg.scope_type = restored_scope
+          scope_cfg.target_project_ids = restored_projects
+          scope_cfg.folder_id = restored_folder
+          scope_cfg.organization_id = restored_org
+        except ValueError as exc:
+          logging.warning('Ignoring invalid persisted scope config: %s', exc)
+  except Exception as exc:  # pylint: disable=broad-exception-caught
+    logging.warning('Failed to restore persisted runtime config: %s', exc)
+
+  try:
+    for saved_override in state.list_contact_overrides():
+      toolset.contacts_resolver.add_override(saved_override)
+  except Exception as exc:  # pylint: disable=broad-exception-caught
+    logging.warning('Failed to restore persisted contact overrides: %s', exc)
   _seed_bootstrap_users(
       state,
       bootstrap_admin_emails=bootstrap_admin_emails,
@@ -1479,6 +1549,7 @@ def build_fastapi_app(
     if req.default_project_id is not None and req.default_project_id.strip():
       toolset.default_project_id = req.default_project_id.strip()
     updated = current_settings()
+    state.save_runtime_config(updated, updated_by=actor.email)
     gate.record_audit(
         agent_name=actor.email,
         tool_name='settings:update',
@@ -1858,6 +1929,7 @@ def build_fastapi_app(
       )
     except ValueError as exc:
       raise fastapi.HTTPException(status_code=422, detail=str(exc)) from exc
+    state.save_contact_override(saved)
     gate.record_audit(
         agent_name=actor.email,
         tool_name='contacts:add_override',
@@ -1877,6 +1949,7 @@ def build_fastapi_app(
           status_code=404,
           detail='Manual contact override not found for this project.',
       )
+    state.delete_contact_override(project_id, email)
     gate.record_audit(
         agent_name=actor.email,
         tool_name='contacts:remove_override',
