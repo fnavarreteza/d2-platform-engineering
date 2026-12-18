@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Cloud Shell-Hardened Deployment & Verification Helper (v0.11.1)
+# Cloud Shell-Hardened Deployment & Verification Helper (v0.11.2)
 # ==============================================================================
 # Eliminates the most common Cloud Shell deployment errors:
 #   1. "Output build_staging_bucket not found" (never depends on terraform output;
@@ -14,7 +14,7 @@
 # Usage:
 #   ./scripts/deploy.sh --check                 # Verify gcloud/Cloud Shell setup
 #   ./scripts/deploy.sh                         # Fast app/UI redeploy (default)
-#   ./scripts/deploy.sh --tag v0.11.1            # Deploy a specific release tag
+#   ./scripts/deploy.sh --tag v0.11.2            # Deploy a specific release tag
 #   ./scripts/deploy.sh --infra                 # Terraform-only (Cloud Shell safe)
 #   ./scripts/deploy.sh --full                  # Build image + Terraform apply
 #   ./scripts/deploy.sh --rollback [REVISION]   # List or roll back Cloud Run rev
@@ -55,7 +55,7 @@ Modes (pick one; default is --app):
 Options:
   --project <PROJECT_ID>   GCP project ID (auto-detected from tfvars or gcloud config)
   --region <REGION>        GCP region (auto-detected from tfvars or defaults to us-central1)
-  --tag <IMAGE_TAG>        Container image tag (defaults to latest git tag or v0.11.1)
+  --tag <IMAGE_TAG>        Container image tag (defaults to latest git tag or v0.11.2)
   --dry-run                Run preflight checks and print commands without executing mutations
   --yes, -y                Skip interactive approval prompt
   -h, --help               Show this help message
@@ -110,7 +110,7 @@ fi
 REGION="${REGION:-us-central1}"
 
 if [[ -z "${IMAGE_TAG}" ]]; then
-  IMAGE_TAG="$(git describe --tags --exact-match 2>/dev/null || git describe --tags --abbrev=0 2>/dev/null || echo 'v0.11.1')"
+  IMAGE_TAG="$(git describe --tags --exact-match 2>/dev/null || git describe --tags --abbrev=0 2>/dev/null || echo 'v0.11.2')"
 fi
 
 STAGING_BUCKET="${PROJECT_ID}-day2-build-staging"

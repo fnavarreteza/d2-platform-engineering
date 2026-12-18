@@ -2037,7 +2037,7 @@ def build_fastapi_app(
         findings=findings,
         remediations=remediations,
         reports=reports,
-        autonomy_level=gate.autonomy_level.value,
+        autonomy_level=gate.configured_level.name.split('_', 1)[0],
         generated_by=user.email,
     )
     safe_id = re.sub(r'[^A-Za-z0-9._-]', '_', run_id)

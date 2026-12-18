@@ -403,11 +403,15 @@ def build_run_pdf_report(
       Paragraph('2. Risk &amp; Findings Distribution by Domain &amp; Project', st_h2)
   )
 
+  hdr_style = ParagraphStyle(
+      'HdrWhite', parent=st_small_bold, textColor=colors.white
+  )
+
   # Domain breakdown
   dom_rows = [[
-      Paragraph('<b>Domain / Category</b>', st_small_bold),
-      Paragraph('<b>Findings Qty</b>', st_small_bold),
-      Paragraph('<b>Share</b>', st_small_bold),
+      Paragraph('Domain / Category', hdr_style),
+      Paragraph('Findings Qty', hdr_style),
+      Paragraph('Share', hdr_style),
   ]]
   if cat_counts:
     for cat, cnt in cat_counts.most_common():
@@ -440,9 +444,9 @@ def build_run_pdf_report(
 
   # Project breakdown
   proj_rows = [[
-      Paragraph('<b>GCP Project</b>', st_small_bold),
-      Paragraph('<b>Total</b>', st_small_bold),
-      Paragraph('<b>Crit / High</b>', st_small_bold),
+      Paragraph('GCP Project', hdr_style),
+      Paragraph('Total', hdr_style),
+      Paragraph('Crit / High', hdr_style),
   ]]
   display_projects = list(run.target_project_ids)[:12]
   if display_projects:
@@ -482,13 +486,6 @@ def build_run_pdf_report(
       ])
   )
 
-  # Style header paragraphs white inside dark header row
-  for tbl in (dom_table, proj_table):
-    for cell in tbl._cellvalues[0]:
-      cell.style = ParagraphStyle(
-          'TblHdrWhite', parent=st_small_bold, textColor=colors.white
-      )
-
   side_by_side = Table(
       [[dom_table, proj_table]],
       colWidths=[3.55 * inch, 3.75 * inch],
@@ -513,9 +510,6 @@ def build_run_pdf_report(
       )
   )
 
-  hdr_style = ParagraphStyle(
-      'HdrWhite', parent=st_small_bold, textColor=colors.white
-  )
   sorted_findings = sorted(
       findings,
       key=lambda f: (

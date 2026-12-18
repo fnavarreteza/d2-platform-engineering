@@ -1,6 +1,6 @@
 # Technical Specification: Multi-Service GCP Day-2 Agentic Engineering Platform (Gemini + Google ADK)
 
-- **Version:** 0.11.1
+- **Version:** 0.11.2
 - **Status:** Draft — Sanitized Reference Blueprint
 - **Target Scope:** Existing **GKE**, **Cloud Run**, **Cloud SQL**, **GCE**, **Dataproc**, and **Vertex AI** workloads across a single GCP project (`single_project`), multiple explicit projects (`multi_project`, selectable via organization project checkboxes in the UI), a GCP folder (`folder`), or an entire GCP organization (`organization`) — with **no GKE cluster required at deploy time** and **zero default GCP service accounts** (dedicated `day2-adk-builder`, `day2-adk-observer`, and `day2-adk-invoker` SAs)
 - **Core Stack:** Python 3.12, Gemini (`gemini-2.5-flash`, `gemini-2.5-pro`), Google Agent Development Kit (ADK), Google Cloud Asset Inventory v1 (`google-cloud-asset>=4.5.0`), Google Cloud Essential Contacts v1 (`google-cloud-essential-contacts>=1.15.0`), Security Command Center v1 (`google-cloud-securitycenter>=1.48.0`), Artifact Analysis (`google-cloud-containeranalysis>=2.23.0`), Cloud Monitoring v3 (`google-cloud-monitoring>=2.32.0`), FastAPI, vanilla HTML/CSS/JS management console, Open Policy Agent (OPA / Rego), Terraform, Google Cloud Run v2, Pub/Sub, Cloud Scheduler
@@ -366,6 +366,7 @@ Official `google.cloud.essentialcontacts.v1.NotificationCategory` values support
 - **`v0.10.0` (IDP Platform Engineering Cockpit UX):** Added a `Ctrl+K` Global Command Palette, Persona View Presets (`Unified Cockpit`, `Executive`, `SRE Lead`, `FinOps`, `SecOps`), 4 actionable Bronze/Silver/Gold Platform Maturity Scorecards, a slide-over Contextual Service Inspector Drawer for all 6 GCP services, and a live topbar data freshness indicator.
 - **`v0.11.0` (Cloud Firestore Persistence — Free Tier):** Implemented `FirestoreStateStore` in `gke_day2_platform/store.py` (`google-cloud-firestore`) persisting reports, workflow runs, findings (batch writes), remediations, and console users in Cloud Firestore Native Mode (`(default)`, Always Free tier eligible), added `--state_mode=firestore` / `--firestore_database` flags, Terraform `google_firestore_database.day2_state`, and least-privilege `roles/datastore.user` for `day2-adk-observer`.
 - **`v0.11.1` (Secured Firestore Config & Contact Persistence):** Persisted allowlisted runtime Setup configuration (`day2_config/runtime_settings`) and manual Essential Contacts overrides (`day2_contact_overrides`) to Firestore with automatic startup restoration, while keeping auth/IAP boundaries strictly immutable; added recursive secret-key redaction, payload/depth caps, SHA-256 document-ID path-traversal protection, deny-all `firestore.rules`, and Firestore `DELETE_PROTECTION_ENABLED`.
+- **`v0.11.2` (PDF Report Export Fix):** Fixed `AttributeError: 'PolicyGate' object has no attribute 'autonomy_level'` on `GET /v1/processes/{run_id}/report.pdf` (using `gate.configured_level`) and removed private `_cellvalues` mutation in `pdf_report.py`.
 
 ### Remaining Production Hardening Backlog
 
