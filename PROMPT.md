@@ -1,13 +1,13 @@
 # Build Prompt: Multi-Service GCP Day-2 Agentic Engineering Platform (Gemini + Google ADK)
 
-Use the consolidated prompt below verbatim (replacing the bracketed placeholders in **Target Defaults**) with Gemini or an AI coding agent to recreate the complete, standalone **GCP Day-2 Agentic Engineering Platform** (`v0.7.2`), covering **single-project, multi-project, folder, or full Google Cloud organization** scopes (with an interactive **organization project selector and checkboxes** in the UI), **GKE, Cloud Run, Cloud SQL, GCE, Dataproc, and Vertex AI** (discovered automatically with **no GKE cluster required at deploy time**), **zero default service accounts** (dedicated `day2-adk-builder`, `day2-adk-observer`, and `day2-adk-invoker` SAs), **per-service FinOps Foundation assessment modules**, a **predictive Smoke Detector forecasting engine**, **CVE analysis and deterministic security posture baselines**, per-project **Google Cloud Essential Contacts** report delivery, **three canonical operating modes** (`dry_run`, `notification_only`, `automatic`), the **7-tab role-gated management web console**, Terraform, Cloud Build, OPA policy, tests, and docs (see `MODULES_GUIDE.md` for an onboarding walkthrough of every file).
+Use the consolidated prompt below verbatim (replacing the bracketed placeholders in **Target Defaults**) with Gemini or an AI coding agent to recreate the complete, standalone **GCP Day-2 Agentic Engineering Platform** (`v0.7.3`), covering **single-project, multi-project, folder, or full Google Cloud organization** scopes (with an interactive **organization project selector and checkboxes** in the UI), **GKE, Cloud Run, Cloud SQL, GCE, Dataproc, and Vertex AI** (discovered automatically with **no GKE cluster required at deploy time**), **zero default service accounts** (dedicated `day2-adk-builder`, `day2-adk-observer`, and `day2-adk-invoker` SAs), **per-service FinOps Foundation assessment modules**, a **predictive Smoke Detector forecasting engine**, **CVE analysis and deterministic security posture baselines**, per-project **Google Cloud Essential Contacts** report delivery, **three canonical operating modes** (`dry_run`, `notification_only`, `automatic`), the **7-tab role-gated management web console**, Terraform, Cloud Build, OPA policy, tests, and docs (see `MODULES_GUIDE.md` for an onboarding walkthrough of every file).
 
 ---
 
 ```text
 You are a Staff Platform Engineer and AI Systems Architect. Build a standalone,
 brownfield-first **Multi-Service GCP Day-2 Agentic Engineering Platform**
-(`v0.7.2`, retaining package name `gke_day2_platform` for repository continuity)
+(`v0.7.3`, retaining package name `gke_day2_platform` for repository continuity)
 using **Python 3.12**, **Gemini**, **Google Agent Development Kit (ADK)**,
 **Google Cloud Asset Inventory v1**, **Google Cloud Essential Contacts v1**,
 **Security Command Center v1**, **Artifact Analysis (Grafeas)**, **Google Cloud
