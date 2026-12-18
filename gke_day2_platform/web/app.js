@@ -240,7 +240,7 @@
     const targets = [$('setting-project'), $('proc-project'), $('contacts-project')];
     const desiredDefault = state.settings ? state.settings.default_project_id : '';
     targets.forEach((select) => {
-      const prev = select.value || (select.id === 'setting-project' ? desiredDefault : '');
+      const prev = select.value || desiredDefault;
       select.replaceChildren();
       const ids = state.projects.map((p) => p.project_id);
       if (prev && !ids.includes(prev)) ids.unshift(prev);
@@ -767,7 +767,28 @@
     $('kpi-projects').textContent = String(state.projects.length);
     renderSettings(settings);
     populateProjectSelects();
-    await Promise.all([loadProcesses(), loadFinops(), loadSmokeDetector(), loadReports(), loadResults(), loadAudit(), loadRemediations(), loadContacts(), loadUsers()]);
+    const loaders = [
+      ['Processes', loadProcesses],
+      ['FinOps', loadFinops],
+      ['Smoke Detector', loadSmokeDetector],
+      ['Reports', loadReports],
+      ['Results', loadResults],
+      ['Audit', loadAudit],
+      ['Remediations', loadRemediations],
+      ['Contacts', loadContacts],
+      ['Users', loadUsers],
+    ];
+    const settled = await Promise.allSettled(loaders.map(([, fn]) => fn()));
+    const errors = [];
+    settled.forEach((res, idx) => {
+      if (res.status === 'rejected') {
+        const msg = res.reason && res.reason.message ? res.reason.message : String(res.reason);
+        errors.push(`${loaders[idx][0]}: ${msg}`);
+      }
+    });
+    if (errors.length) {
+      showBanner(`Some console sections failed to load: ${errors.join(' | ')}`, true);
+    }
   }
 
   function wireEvents() {
@@ -1047,7 +1068,6 @@
       state.me = session.user;
       $('current-user-label').textContent = `${state.me.display_name} (${state.me.role})`;
       applyRoleVisibility();
-      await refreshAll();
     } catch (err) {
       $('auth-method-badge').textContent = 'auth: unauthenticated';
       $('current-user-label').textContent = 'Unauthenticated';
@@ -1056,6 +1076,12 @@
         `Unable to establish an authenticated Google Cloud IAP session (${err.message}). If this deployment sits behind the External HTTPS Load Balancer, click Sign in / Retry to authenticate with your Google account.`
       );
       showBanner(`Unable to load console: ${err.message}`, true);
+      return;
+    }
+    try {
+      await refreshAll();
+    } catch (err) {
+      showBanner(`Unable to load console data: ${err.message}`, true);
     }
   }
 

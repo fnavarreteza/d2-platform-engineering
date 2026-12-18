@@ -224,24 +224,31 @@ class GcpEssentialContactsResolver(_OverrideMixin):
         ','.join(requested),
     )
     resolved: list[models.EssentialContact] = []
-    for item in client.compute_contacts(request=request):
-      subs = tuple(
-          essential_contacts_v1.NotificationCategory(c).name
-          for c in item.notification_category_subscriptions
-      )
-      state_name = essential_contacts_v1.ValidationState(
-          item.validation_state
-      ).name
-      resolved.append(
-          models.EssentialContact(
-              project_id=project_id,
-              email=item.email,
-              categories=subs or requested,
-              validation_state=state_name,
-              language_tag=item.language_tag or 'en',
-              source='gcp_essential_contacts',
-              resource_name=item.name,
-          )
+    try:
+      for item in client.compute_contacts(request=request):
+        subs = tuple(
+            essential_contacts_v1.NotificationCategory(c).name
+            for c in item.notification_category_subscriptions
+        )
+        state_name = essential_contacts_v1.ValidationState(
+            item.validation_state
+        ).name
+        resolved.append(
+            models.EssentialContact(
+                project_id=project_id,
+                email=item.email,
+                categories=subs or requested,
+                validation_state=state_name,
+                language_tag=item.language_tag or 'en',
+                source='gcp_essential_contacts',
+                resource_name=item.name,
+            )
+        )
+    except Exception as exc:  # pylint: disable=broad-except
+      logging.warning(
+          'Unable to query GCP Essential Contacts for project=%s: %s',
+          project_id,
+          exc,
       )
     return _merge_and_filter_contacts(
         base_contacts=resolved,
