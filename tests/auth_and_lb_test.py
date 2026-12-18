@@ -215,6 +215,134 @@ class GoogleAuthAndPublicLbTest(absltest.TestCase):
     )
     self.assertEqual(resp.status_code, 422)
 
+  def test_security_headers_docs_lockdown_and_no_default_users_in_iap_strict(
+      self,
+  ):
+    verifier = auth.GoogleAuthVerifier(
+        auth_mode=models.AuthMode.IAP_STRICT,
+        iap_project_number='1122334455',
+        iap_jwt_verifier=self._make_iap_verifier({
+            'default-admin-jwt': {
+                'iss': auth.IAP_ISSUER,
+                'aud': '/projects/1122334455/global/backendServices/1',
+                'email': 'admin@example.com',
+                'sub': 'accounts.google.com:999',
+            },
+            'real-admin-jwt': {
+                'iss': auth.IAP_ISSUER,
+                'aud': '/projects/1122334455/global/backendServices/1',
+                'email': 'alice@company.com',
+                'sub': 'accounts.google.com:100',
+            },
+        }),
+    )
+    api = server.build_fastapi_app(
+        autonomy_level=models.AutonomyLevel.L0_OBSERVER,
+        auth_mode=models.AuthMode.IAP_STRICT,
+        iap_project_number='1122334455',
+        bootstrap_admin_emails=('alice@company.com',),
+        public_lb_enabled=True,
+        auth_verifier=verifier,
+    )
+    client = testclient.TestClient(api)
+
+    # OpenAPI / Swagger UI disabled in iap_strict mode.
+    self.assertEqual(client.get('/docs').status_code, 404)
+    self.assertEqual(client.get('/openapi.json').status_code, 404)
+
+    # Strict HTTP security headers present on root and /v1/* endpoints.
+    root_resp = client.get('/')
+    self.assertEqual(root_resp.status_code, 200)
+    self.assertEqual(root_resp.headers['x-frame-options'], 'DENY')
+    self.assertEqual(root_resp.headers['x-content-type-options'], 'nosniff')
+    self.assertIn("default-src 'self'", root_resp.headers['content-security-policy'])
+    self.assertIn('max-age=31536000', root_resp.headers['strict-transport-security'])
+
+    me_resp = client.get(
+        '/v1/me', headers={'X-Goog-IAP-JWT-Assertion': 'real-admin-jwt'}
+    )
+    self.assertEqual(me_resp.status_code, 200)
+    self.assertEqual(me_resp.headers['cache-control'], 'no-store')
+
+    # Default @example.com admin is NOT seeded in iap_strict mode.
+    self.assertEqual(
+        client.get(
+            '/v1/me',
+            headers={'X-Goog-IAP-JWT-Assertion': 'default-admin-jwt'},
+        ).status_code,
+        403,
+    )
+
+  def test_empty_assigned_projects_fails_closed_and_audit_is_scoped(self):
+    verifier = auth.GoogleAuthVerifier(
+        auth_mode=models.AuthMode.IAP_STRICT,
+        iap_project_number='1122334455',
+        iap_jwt_verifier=self._make_iap_verifier({
+            'admin-jwt': {
+                'iss': auth.IAP_ISSUER,
+                'aud': '/projects/1122334455/global/backendServices/1',
+                'email': 'alice@company.com',
+                'sub': 'sub-admin',
+            },
+            'empty-viewer-jwt': {
+                'iss': auth.IAP_ISSUER,
+                'aud': '/projects/1122334455/global/backendServices/1',
+                'email': 'scoped@company.com',
+                'sub': 'sub-viewer',
+            },
+        }),
+    )
+    api = server.build_fastapi_app(
+        autonomy_level=models.AutonomyLevel.L0_OBSERVER,
+        auth_mode=models.AuthMode.IAP_STRICT,
+        iap_project_number='1122334455',
+        bootstrap_admin_emails=('alice@company.com',),
+        auth_verifier=verifier,
+    )
+    client = testclient.TestClient(api)
+    admin_hdr = {'X-Goog-IAP-JWT-Assertion': 'admin-jwt'}
+    viewer_hdr = {'X-Goog-IAP-JWT-Assertion': 'empty-viewer-jwt'}
+
+    # Malformed email rejected with 422.
+    bad_user = client.post(
+        '/v1/users',
+        headers=admin_hdr,
+        json={
+            'email': 'not-an-email',
+            'display_name': 'Bad',
+            'role': 'viewer',
+        },
+    )
+    self.assertEqual(bad_user.status_code, 422)
+
+    # Create viewer with empty assigned_projects -> must see zero projects.
+    created = client.post(
+        '/v1/users',
+        headers=admin_hdr,
+        json={
+            'email': 'scoped@company.com',
+            'display_name': 'Scoped Viewer',
+            'role': 'viewer',
+            'assigned_projects': [],
+        },
+    )
+    self.assertEqual(created.status_code, 201)
+
+    self.assertEqual(
+        client.get('/v1/projects', headers=viewer_hdr).json()['projects'], []
+    )
+    self.assertEqual(
+        client.get(
+            '/v1/resources',
+            headers=viewer_hdr,
+            params={'project_id': 'example-platform-pilot'},
+        ).status_code,
+        403,
+    )
+    # Viewer does not see admin's users:create audit entry.
+    viewer_audit = client.get('/v1/audit', headers=viewer_hdr).json()['audit']
+    self.assertFalse(any(e['tool_name'] == 'users:create' for e in viewer_audit))
+
 
 if __name__ == '__main__':
   absltest.main()

@@ -9,6 +9,7 @@ import dataclasses
 import json
 import os
 import pathlib
+import re
 from typing import Literal
 
 from absl import app
@@ -228,17 +229,26 @@ class _RuntimeScopeConfig:
   enabled_resource_types: tuple[models.ResourceType, ...]
 
 
+_EMAIL_PATTERN = r'^[^@\s]+@[^@\s]+\.[^@\s]+$'
+_SAFE_FILENAME_RE = re.compile(r'[^A-Za-z0-9._-]')
+_SECURITY_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; "
+    "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
+    "base-uri 'self'; form-action 'self'"
+)
+
+
 class Day2RunRequest(pydantic.BaseModel):
   """HTTP payload accepted by POST /v1/day2/run (ChatOps or scheduler)."""
 
-  user_id: str = 'platform-ops'
-  session_id: str = 'default-session'
+  user_id: str = pydantic.Field(default='platform-ops', max_length=128)
+  session_id: str = pydantic.Field(default='default-session', max_length=128)
   scope_type: models.ScopeType | None = None
   project_ids: list[str] | None = None
   folder_id: str | None = None
   organization_id: str | None = None
   resource_types: list[models.ResourceType] | None = None
-  prompt: str
+  prompt: str = pydantic.Field(min_length=1, max_length=8000)
   execution_mode: models.ExecutionMode | None = None
 
 
@@ -287,7 +297,7 @@ class ProcessCreateRequest(pydantic.BaseModel):
   namespace: str = ''
   workflow: WorkflowType = 'full_audit'
   execution_mode: models.ExecutionMode | None = None
-  desired_specs_json: str = ''
+  desired_specs_json: str = pydantic.Field(default='', max_length=200000)
   horizon_hours: float = pydantic.Field(
       default=smoke_detector.DEFAULT_HORIZON_HOURS, gt=0.0, le=168.0
   )
@@ -296,9 +306,11 @@ class ProcessCreateRequest(pydantic.BaseModel):
 class ContactOverrideRequest(pydantic.BaseModel):
   """Adds or updates a project-local Essential Contacts override."""
 
-  email: str = pydantic.Field(min_length=3)
+  email: str = pydantic.Field(
+      min_length=3, max_length=254, pattern=_EMAIL_PATTERN
+  )
   categories: list[str] = pydantic.Field(min_length=1)
-  language_tag: str = 'en'
+  language_tag: str = pydantic.Field(default='en', max_length=16)
 
 
 class RemediationExecuteRequest(pydantic.BaseModel):
@@ -310,14 +322,16 @@ class RemediationExecuteRequest(pydantic.BaseModel):
 class RemediationRejectRequest(pydantic.BaseModel):
   """Manual rejection reason recorded for audit traceability."""
 
-  reason: str = pydantic.Field(min_length=1)
+  reason: str = pydantic.Field(min_length=1, max_length=1000)
 
 
 class UserCreateRequest(pydantic.BaseModel):
   """Creates a managed console user with scoped RBAC role and projects."""
 
-  email: str = pydantic.Field(min_length=3)
-  display_name: str = pydantic.Field(min_length=1)
+  email: str = pydantic.Field(
+      min_length=3, max_length=254, pattern=_EMAIL_PATTERN
+  )
+  display_name: str = pydantic.Field(min_length=1, max_length=128)
   role: models.UserRole = models.UserRole.VIEWER
   assigned_projects: list[str] = pydantic.Field(default_factory=list)
 
@@ -510,7 +524,6 @@ def _seed_bootstrap_users(
 def _check_project_access(user: models.ConsoleUser, project_id: str) -> None:
   if (
       user.role != models.UserRole.ADMIN
-      and user.assigned_projects
       and project_id not in user.assigned_projects
   ):
     raise fastapi.HTTPException(
@@ -1158,7 +1171,9 @@ def build_fastapi_app(
       security_scanner=security_scanner,
       metric_series_provider=metric_series_provider,
   )
-  state: store.PlatformStateStore = state_store or store.InMemoryStateStore()
+  state: store.PlatformStateStore = state_store or store.InMemoryStateStore(
+      seed_defaults=resolved_auth_mode != models.AuthMode.IAP_STRICT
+  )
   _seed_bootstrap_users(
       state,
       bootstrap_admin_emails=bootstrap_admin_emails,
@@ -1180,7 +1195,34 @@ def build_fastapi_app(
       allowed_oidc_emails=combined_oidc_emails,
       dev_user_email=dev_user_email,
   )
-  api = fastapi.FastAPI(title='GCP Day-2 Agentic Platform')
+  strict_docs_disabled = resolved_auth_mode == models.AuthMode.IAP_STRICT
+  api = fastapi.FastAPI(
+      title='GCP Day-2 Agentic Platform',
+      docs_url=None if strict_docs_disabled else '/docs',
+      redoc_url=None if strict_docs_disabled else '/redoc',
+      openapi_url=None if strict_docs_disabled else '/openapi.json',
+  )
+
+  @api.middleware('http')
+  async def add_security_headers(request: fastapi.Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault('Content-Security-Policy', _SECURITY_CSP)
+    response.headers.setdefault('X-Frame-Options', 'DENY')
+    response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    response.headers.setdefault('Referrer-Policy', 'no-referrer')
+    response.headers.setdefault(
+        'Permissions-Policy', 'geolocation=(), microphone=(), camera=()'
+    )
+    if (
+        public_lb_enabled
+        or request.headers.get('x-forwarded-proto', '').lower() == 'https'
+    ):
+      response.headers.setdefault(
+          'Strict-Transport-Security', 'max-age=31536000; includeSubDomains'
+      )
+    if request.url.path.startswith('/v1/'):
+      response.headers.setdefault('Cache-Control', 'no-store')
+    return response
 
   def _authenticate_request(
       request: fastapi.Request,
@@ -1507,7 +1549,7 @@ def build_fastapi_app(
           | {toolset.default_project_id}
       )
 
-    if user.role != models.UserRole.ADMIN and user.assigned_projects:
+    if user.role != models.UserRole.ADMIN:
       all_ids = [p for p in all_ids if p in user.assigned_projects]
 
     if scope_cfg.scope_type in (
@@ -1769,7 +1811,7 @@ def build_fastapi_app(
     if project_id:
       _check_project_access(user, project_id)
     runs = state.list_processes(project_id=project_id)
-    if user.role != models.UserRole.ADMIN and user.assigned_projects:
+    if user.role != models.UserRole.ADMIN:
       allowed = set(user.assigned_projects)
       runs = tuple(r for r in runs if set(r.target_project_ids) <= allowed)
     return {'processes': [store.serialize_dataclass(r) for r in runs]}
@@ -1850,7 +1892,7 @@ def build_fastapi_app(
         query=q,
         resource_type=resource_type,
     )
-    if user.role != models.UserRole.ADMIN and user.assigned_projects:
+    if user.role != models.UserRole.ADMIN:
       reports = tuple(
           r for r in reports if r['project_id'] in user.assigned_projects
       )
@@ -1882,18 +1924,19 @@ def build_fastapi_app(
     if report is None:
       raise fastapi.HTTPException(status_code=404, detail='Report not found.')
     _check_project_access(user, report['project_id'])
+    safe_name = _SAFE_FILENAME_RE.sub('_', report_id) or 'report'
     if output_format == 'json':
       return responses.JSONResponse(
           content=report,
           headers={
-              'Content-Disposition': f'attachment; filename="{report_id}.json"'
+              'Content-Disposition': f'attachment; filename="{safe_name}.json"'
           },
       )
     return responses.PlainTextResponse(
         content=_format_report_markdown(report),
         media_type='text/markdown',
         headers={
-            'Content-Disposition': f'attachment; filename="{report_id}.md"'
+            'Content-Disposition': f'attachment; filename="{safe_name}.md"'
         },
     )
 
@@ -1958,7 +2001,7 @@ def build_fastapi_app(
         run_id=run_id,
         resource_type=resource_type,
     )
-    if user.role != models.UserRole.ADMIN and user.assigned_projects:
+    if user.role != models.UserRole.ADMIN:
       findings = tuple(
           f for f in findings if f.project_id in user.assigned_projects
       )
@@ -1966,12 +2009,18 @@ def build_fastapi_app(
 
   @api.get('/v1/audit')
   def list_audit(request: fastapi.Request) -> dict[str, object]:
-    require_user(request, _ALL_ROLES)
+    user = require_user(request, _ALL_ROLES)
+    entries = list(reversed(gate.audit_log))
+    if user.role != models.UserRole.ADMIN:
+      assigned = set(user.assigned_projects)
+      entries = [
+          e
+          for e in entries
+          if e.agent_name.lower() == user.email.lower()
+          or any(f'project={pid}' in e.summary for pid in assigned)
+      ]
     return {
-        'audit': [
-            store.serialize_dataclass(entry)
-            for entry in reversed(gate.audit_log)
-        ]
+        'audit': [store.serialize_dataclass(entry) for entry in entries]
     }
 
   # --- Manual Remediations ---
@@ -1988,7 +2037,7 @@ def build_fastapi_app(
     items = state.list_remediations(
         project_id=project_id, status=status, resource_type=resource_type
     )
-    if user.role != models.UserRole.ADMIN and user.assigned_projects:
+    if user.role != models.UserRole.ADMIN:
       items = tuple(i for i in items if i.project_id in user.assigned_projects)
     return {'remediations': [store.serialize_dataclass(i) for i in items]}
 

@@ -131,13 +131,17 @@ class GoogleAuthVerifier:
         )
 
     email = str(claims.get('email') or '').strip().lower()
-    if not email:
-      raise AuthError('IAP JWT assertion is missing an email claim.')
+    if not email or '@' not in email:
+      raise AuthError('IAP JWT assertion is missing a valid email claim.')
+
+    subject = str(claims.get('sub') or '').strip()
+    if not subject:
+      raise AuthError('IAP JWT assertion is missing a subject claim.')
 
     return models.AuthenticatedIdentity(
         email=email,
         auth_method='iap_jwt',
-        subject=str(claims.get('sub') or ''),
+        subject=subject,
         issuer=issuer,
         audience=audience,
     )
@@ -174,12 +178,12 @@ class GoogleAuthVerifier:
     if self.oidc_expected_audience and audience != self.oidc_expected_audience:
       raise AuthError('OIDC token audience mismatch.')
 
-    if claims.get('email_verified') is False:
+    if claims.get('email_verified') is not True:
       raise AuthError('Google account email is not verified.')
 
     email = str(claims.get('email') or '').strip().lower()
-    if not email:
-      raise AuthError('OIDC token is missing an email claim.')
+    if not email or '@' not in email:
+      raise AuthError('OIDC token is missing a valid email claim.')
 
     if self.allowed_oidc_emails and email not in self.allowed_oidc_emails:
       raise AuthError(f'OIDC caller {email!r} is not in allowed_oidc_emails.')

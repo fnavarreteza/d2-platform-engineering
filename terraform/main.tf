@@ -262,6 +262,11 @@ resource "google_compute_backend_service" "day2_backend" {
     oauth2_client_id     = var.iap_oauth2_client_id
     oauth2_client_secret = var.iap_oauth2_client_secret
   }
+
+  log_config {
+    enable      = true
+    sample_rate = 1.0
+  }
 }
 
 resource "google_iap_web_backend_service_iam_member" "iap_access" {
@@ -287,11 +292,19 @@ resource "google_compute_url_map" "day2_https" {
   default_service = google_compute_backend_service.day2_backend[0].id
 }
 
+resource "google_compute_ssl_policy" "day2_ssl_policy" {
+  count           = var.enable_public_lb ? 1 : 0
+  name            = "gke-day2-adk-ssl-policy"
+  profile         = "MODERN"
+  min_tls_version = "TLS_1_2"
+}
+
 resource "google_compute_target_https_proxy" "day2_https_proxy" {
   count            = var.enable_public_lb ? 1 : 0
   name             = "gke-day2-adk-https-proxy"
   url_map          = google_compute_url_map.day2_https[0].id
   ssl_certificates = local.effective_ssl_certs
+  ssl_policy       = google_compute_ssl_policy.day2_ssl_policy[0].id
 }
 
 resource "google_compute_global_forwarding_rule" "day2_https_rule" {

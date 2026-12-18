@@ -90,9 +90,12 @@ class InMemoryStateStore:
   """In-memory MVP state store replaceable by Cloud SQL or Firestore."""
 
   def __init__(
-      self, users: tuple[models.ConsoleUser, ...] = ()
+      self,
+      users: tuple[models.ConsoleUser, ...] = (),
+      *,
+      seed_defaults: bool = True,
   ) -> None:
-    seeded = users or _default_users()
+    seeded = users if users else (_default_users() if seed_defaults else ())
     self._users: dict[str, models.ConsoleUser] = {u.user_id: u for u in seeded}
     self._processes: dict[str, models.ProcessRun] = {}
     self._findings: list[models.FindingRecord] = []

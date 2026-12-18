@@ -18,8 +18,14 @@ steps:
       - pipefail
       - -c
       - |
-        TOKEN="$$(gcloud auth print-identity-token --audiences=${_SERVICE_URL})"
+        TOKEN="$$(gcloud auth print-identity-token --audiences="${_SERVICE_URL}")"
+        PAYLOAD="$$(python3 -c 'import json, os; print(json.dumps({"user_id":"cloud-build-audit","session_id":"scheduled-audit","scope_type":os.environ["AUDIT_SCOPE_TYPE"],"project_ids":[os.environ["AUDIT_PROJECT_ID"]],"folder_id":os.environ["AUDIT_FOLDER_ID"],"organization_id":os.environ["AUDIT_ORG_ID"],"resource_types":["gke","cloud_run","cloud_sql","gce","dataproc","vertex_ai"],"execution_mode":"notification_only","prompt":"Run drift, FinOps Foundation, Smoke Detector, and security evaluations across GKE, Cloud Run, Cloud SQL, GCE, Dataproc, and Vertex AI and deliver reports per project to Essential Contacts."}))')"
         curl -fsS -X POST "${_SERVICE_URL}/v1/day2/run" \
           -H "Authorization: Bearer $${TOKEN}" \
           -H "Content-Type: application/json" \
-          -d '{"user_id":"cloud-build-audit","session_id":"scheduled-audit","scope_type":"${_SCOPE_TYPE}","project_ids":["${PROJECT_ID}"],"folder_id":"${_FOLDER_ID}","organization_id":"${_ORGANIZATION_ID}","resource_types":["gke","cloud_run","cloud_sql","gce","dataproc","vertex_ai"],"execution_mode":"notification_only","prompt":"Run drift, FinOps Foundation, Smoke Detector, and security evaluations across GKE, Cloud Run, Cloud SQL, GCE, Dataproc, and Vertex AI and deliver reports per project to Essential Contacts."}'
+          -d "$${PAYLOAD}"
+    env:
+      - AUDIT_SCOPE_TYPE=${_SCOPE_TYPE}
+      - AUDIT_PROJECT_ID=${PROJECT_ID}
+      - AUDIT_FOLDER_ID=${_FOLDER_ID}
+      - AUDIT_ORG_ID=${_ORGANIZATION_ID}

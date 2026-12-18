@@ -236,23 +236,26 @@ class PolicyGate:
       summary: str,
   ) -> models.AuditRecord:
     """Appends an immutable audit entry and emits a Day2Audit log record."""
+    safe_agent = agent_name.replace('\r', ' ').replace('\n', ' ')
+    safe_tool = tool_name.replace('\r', ' ').replace('\n', ' ')
+    safe_summary = summary.replace('\r', ' ').replace('\n', ' ')
     entry = models.AuditRecord(
         timestamp_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        agent_name=agent_name,
-        tool_name=tool_name,
+        agent_name=safe_agent,
+        tool_name=safe_tool,
         autonomy_level=self.configured_level,
         allowed=allowed,
-        summary=summary,
+        summary=safe_summary,
     )
     self.audit_log.append(entry)
     logging.info(
         'Day2Audit agent=%s tool=%s level=%s mode=%s allowed=%s summary=%s',
-        agent_name,
-        tool_name,
+        safe_agent,
+        safe_tool,
         self.configured_level.name,
         self.effective_execution_mode.value,
         allowed,
-        summary,
+        safe_summary,
     )
     return entry
 
