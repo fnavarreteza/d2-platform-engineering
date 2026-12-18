@@ -1,7 +1,18 @@
 (() => {
   'use strict';
 
-  const state = { me: null, projects: [], selectedProjectIds: [], settings: null };
+  const state = {
+    me: null,
+    projects: [],
+    selectedProjectIds: [],
+    settings: null,
+    finops: null,
+    smoke: null,
+    security: null,
+    processes: [],
+    reports: [],
+    remediations: [],
+  };
   const $ = (id) => document.getElementById(id);
 
   function el(tag, className, text) {
@@ -85,6 +96,7 @@
     if (service) params.set('resource_types', service);
     const qs = params.toString() ? `?${params.toString()}` : '';
     const data = await api(`/v1/finops/summary${qs}`);
+    if (!service) state.finops = data;
     $('finops-kpi-cost').textContent = `$${Number(data.total_estimated_monthly_cost_usd || 0).toFixed(2)}`;
     $('finops-kpi-savings').textContent = `$${Number(data.total_estimated_monthly_savings_usd || 0).toFixed(2)}`;
     $('finops-kpi-compliance').textContent = `${data.allocation_compliance_pct}%`;
@@ -129,6 +141,7 @@
     const service = $('smoke-filter-service').value;
     if (service) params.set('resource_types', service);
     const data = await api(`/v1/smoke-detector/forecast?${params.toString()}`);
+    if (!service) state.smoke = data;
     $('smoke-kpi-imminent').textContent = String(data.imminent_count);
     $('smoke-kpi-warning').textContent = String(data.warning_count);
     $('smoke-kpi-watch').textContent = String(data.watch_count);
@@ -379,6 +392,7 @@
 
   async function loadProcesses() {
     const data = await api('/v1/processes');
+    state.processes = data.processes || [];
     const body = $('processes-body');
     body.replaceChildren();
     if (!data.processes.length) {
@@ -441,7 +455,10 @@
     if ($('report-filter-disposition').value) params.set('disposition', $('report-filter-disposition').value);
     if ($('report-filter-query').value.trim()) params.set('q', $('report-filter-query').value.trim());
     const data = await api(`/v1/reports?${params.toString()}`);
-    if (!params.toString()) $('kpi-reports').textContent = String(data.reports.length);
+    if (!params.toString()) {
+      state.reports = data.reports || [];
+      $('kpi-reports').textContent = String(state.reports.length);
+    }
     const body = $('reports-body');
     body.replaceChildren();
     if (!data.reports.length) {
@@ -547,7 +564,8 @@
     const qs = params.toString() ? `?${params.toString()}` : '';
     const data = await api(`/v1/remediations${qs}`);
     if (!status && !service) {
-      const pendingCount = data.remediations.filter((r) => r.status === 'pending_review' || r.status === 'approved').length;
+      state.remediations = data.remediations || [];
+      const pendingCount = state.remediations.filter((r) => r.status === 'pending_review' || r.status === 'approved').length;
       $('kpi-pending').textContent = String(pendingCount);
     }
     const body = $('remediations-body');
@@ -760,6 +778,295 @@
     });
   }
 
+  async function loadSecurity() {
+    state.security = await api('/v1/security/summary');
+  }
+
+  function renderHexSvg(cells) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const r = 18;
+    const dx = r * Math.sqrt(3);
+    const dy = r * 1.5;
+    const cols = 3;
+    const rows = Math.max(1, Math.ceil(cells.length / cols));
+    const width = Math.ceil(cols * dx + dx * 0.65);
+    const height = Math.ceil(rows * dy + r * 1.2);
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    svg.setAttribute('class', 'hex-svg');
+
+    const colorByStatus = {
+      critical: '#ef4444',
+      warning: '#f59e0b',
+      watch: '#4ade80',
+      healthy: '#16a34a',
+      healthy_alt: '#22c55e',
+    };
+
+    cells.forEach((cell, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const cx = r + col * dx + (row % 2 === 1 ? dx / 2 : 0) + 4;
+      const cy = r + row * dy + 4;
+      const pts = [];
+      for (let i = 0; i < 6; i += 1) {
+        const angle = (Math.PI / 180) * (60 * i - 30);
+        pts.push(`${(cx + (r - 1.5) * Math.cos(angle)).toFixed(1)},${(cy + (r - 1.5) * Math.sin(angle)).toFixed(1)}`);
+      }
+      const poly = document.createElementNS(ns, 'polygon');
+      poly.setAttribute('points', pts.join(' '));
+      const fillKey = cell.status === 'healthy' && idx % 2 === 1 ? 'healthy_alt' : cell.status;
+      poly.setAttribute('fill', colorByStatus[fillKey] || '#16a34a');
+      poly.setAttribute('stroke', '#121420');
+      poly.setAttribute('stroke-width', '2');
+      poly.setAttribute('class', 'hex-cell');
+      const title = document.createElementNS(ns, 'title');
+      title.textContent = cell.label;
+      poly.appendChild(title);
+      svg.appendChild(poly);
+    });
+    return svg;
+  }
+
+  function renderDonutChart(svgId, legendId, slices) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = $(svgId);
+    const legend = $(legendId);
+    svg.replaceChildren();
+    legend.replaceChildren();
+
+    const total = slices.reduce((sum, s) => sum + s.value, 0);
+    const cx = 80;
+    const cy = 80;
+    const radius = 54;
+    const strokeW = 14;
+    const circumference = 2 * Math.PI * radius;
+
+    const bg = document.createElementNS(ns, 'circle');
+    bg.setAttribute('cx', String(cx));
+    bg.setAttribute('cy', String(cy));
+    bg.setAttribute('r', String(radius));
+    bg.setAttribute('fill', 'none');
+    bg.setAttribute('stroke', '#23273d');
+    bg.setAttribute('stroke-width', String(strokeW));
+    svg.appendChild(bg);
+
+    let offset = 0;
+    slices.forEach((slice) => {
+      if (slice.value > 0 && total > 0) {
+        const len = (slice.value / total) * circumference;
+        const seg = document.createElementNS(ns, 'circle');
+        seg.setAttribute('cx', String(cx));
+        seg.setAttribute('cy', String(cy));
+        seg.setAttribute('r', String(radius));
+        seg.setAttribute('fill', 'none');
+        seg.setAttribute('stroke', slice.color);
+        seg.setAttribute('stroke-width', String(strokeW));
+        seg.setAttribute('stroke-dasharray', `${len.toFixed(2)} ${(circumference - len).toFixed(2)}`);
+        seg.setAttribute('stroke-dashoffset', String((-offset).toFixed(2)));
+        seg.setAttribute('transform', `rotate(-90 ${cx} ${cy})`);
+        const title = document.createElementNS(ns, 'title');
+        title.textContent = `${slice.label}: ${slice.value}`;
+        seg.appendChild(title);
+        svg.appendChild(seg);
+        offset += len;
+      }
+      const item = el('span', 'legend-item');
+      item.append(el('span', `legend-swatch ${slice.swatchClass}`), el('span', '', `${slice.label}: ${slice.value}`));
+      legend.appendChild(item);
+    });
+
+    const centerVal = document.createElementNS(ns, 'text');
+    centerVal.setAttribute('x', String(cx));
+    centerVal.setAttribute('y', String(cy + 4));
+    centerVal.setAttribute('text-anchor', 'middle');
+    centerVal.setAttribute('fill', '#eef0f8');
+    centerVal.setAttribute('font-size', '22');
+    centerVal.setAttribute('font-weight', '700');
+    centerVal.textContent = String(total);
+    svg.appendChild(centerVal);
+
+    const centerSub = document.createElementNS(ns, 'text');
+    centerSub.setAttribute('x', String(cx));
+    centerSub.setAttribute('y', String(cy + 20));
+    centerSub.setAttribute('text-anchor', 'middle');
+    centerSub.setAttribute('fill', '#8c92b0');
+    centerSub.setAttribute('font-size', '10');
+    centerSub.textContent = 'total';
+    svg.appendChild(centerSub);
+  }
+
+  function renderCockpit() {
+    const fin = state.finops || {};
+    const smk = state.smoke || {};
+    const sec = state.security || {};
+    const settings = state.settings || {};
+
+    $('cockpit-metric-projects').textContent = String(state.projects.length);
+    $('cockpit-metric-scope-sub').textContent = `scope: ${settings.scope_type || '--'} · ${settings.execution_mode || '--'}`;
+
+    const savings = Number(fin.total_estimated_monthly_savings_usd || 0);
+    $('cockpit-metric-savings').textContent = `$${savings >= 1000 ? `${(savings / 1000).toFixed(1)}k` : savings.toFixed(0)}`;
+    $('cockpit-metric-compliance-sub').textContent = `label compliance: ${fin.allocation_compliance_pct ?? 0}%`;
+
+    const imminent = Number(smk.imminent_count || 0);
+    const warning = Number(smk.warning_count || 0);
+    const smokeTotal = imminent + warning;
+    $('cockpit-metric-smoke').textContent = String(smokeTotal);
+    $('cockpit-metric-smoke-sub').textContent = `${imminent} imminent · ${warning} warning`;
+    $('cockpit-tile-smoke').className = `dora-tile ${imminent > 0 ? 'accent-danger' : (warning > 0 ? 'accent-warn' : 'accent-emerald')}`;
+
+    const secTotal = Number(sec.finding_count || 0);
+    const bySev = sec.by_severity || {};
+    const critCount = Number(bySev.CRITICAL || 0);
+    const expCount = Number(sec.exploited_count || 0);
+    $('cockpit-metric-sec').textContent = String(secTotal);
+    $('cockpit-metric-sec-sub').textContent = `${critCount} critical · ${expCount} exploited`;
+    $('cockpit-tile-sec').className = `dora-tile ${critCount > 0 || expCount > 0 ? 'accent-danger' : (secTotal > 0 ? 'accent-warn' : 'accent-emerald')}`;
+
+    const compPct = Number(fin.allocation_compliance_pct || 0);
+    const compEl = $('cockpit-slo-compliance');
+    compEl.textContent = `${compPct}%`;
+    compEl.className = `slo-metric-val ${compPct >= 80 ? 'good' : (compPct >= 50 ? 'warn' : 'bad')}`;
+    $('cockpit-slo-finops-count').textContent = String(fin.assessment_count || 0);
+    const pendingRem = state.remediations.filter((r) => r.status === 'pending_review' || r.status === 'approved').length;
+    $('cockpit-slo-pending').textContent = String(pendingRem);
+
+    const fixablePct = secTotal > 0 ? Math.round((Number(sec.fixable_count || 0) / secTotal) * 100) : 100;
+    $('cockpit-slo-fixable').textContent = `${fixablePct}%`;
+    $('cockpit-slo-series').textContent = String(smk.monitored_series_count || 0);
+    $('cockpit-slo-reports').textContent = String(state.reports.length);
+
+    const services = ['gke', 'cloud_run', 'cloud_sql', 'gce', 'dataproc', 'vertex_ai'];
+    const labels = {
+      gke: 'GKE',
+      cloud_run: 'Cloud Run',
+      cloud_sql: 'Cloud SQL',
+      gce: 'GCE',
+      dataproc: 'Dataproc',
+      vertex_ai: 'Vertex AI',
+    };
+    const strip = $('cockpit-service-strip');
+    strip.replaceChildren();
+    const smokeForecasts = smk.forecasts || [];
+    const secFindings = sec.findings || [];
+    services.forEach((svc) => {
+      const svcSmoke = smokeForecasts.filter((f) => f.resource_type === svc);
+      const svcSec = secFindings.filter((f) => f.resource_type === svc);
+      const hasCrit = svcSmoke.some((f) => f.status === 'critical_imminent') || svcSec.some((f) => f.severity === 'CRITICAL');
+      const hasWarn = svcSmoke.some((f) => f.status === 'warning_trending') || svcSec.some((f) => f.severity === 'HIGH');
+      const health = hasCrit ? 'bad' : (hasWarn ? 'warn' : 'good');
+      const statusText = hasCrit ? 'Action Needed' : (hasWarn ? 'Degraded' : 'Healthy');
+
+      const tile = el('article', 'service-slo-tile');
+      const head = el('div', 'service-slo-head');
+      head.append(el('span', 'service-slo-name', labels[svc]), el('span', '', `${svcSec.length} sec · ${svcSmoke.length} fc`));
+      const row = el('div', 'service-slo-status');
+      row.append(el('span', `status-dot ${health}`), el('span', '', statusText));
+      tile.append(head, row);
+      strip.appendChild(tile);
+    });
+
+    const runsBody = $('cockpit-runs-body');
+    runsBody.replaceChildren();
+    const recentRuns = state.processes.slice(0, 6);
+    if (!recentRuns.length) {
+      runsBody.appendChild(emptyRow(6, 'No workflow runs yet. Click "Run Full Audit" to launch.'));
+    } else {
+      recentRuns.forEach((run) => {
+        const tr = document.createElement('tr');
+        const modeTd = document.createElement('td');
+        modeTd.appendChild(el('span', modeBadgeClass(run.execution_mode), run.execution_mode));
+        const stTd = document.createElement('td');
+        stTd.appendChild(el('span', statusBadgeClass(run.status), run.status));
+        tr.append(
+          el('td', '', run.run_id),
+          el('td', '', run.workflow),
+          el('td', '', `${run.scope_type} (${(run.target_project_ids || []).length})`),
+          modeTd,
+          stTd,
+          el('td', '', String(run.finding_count || 0))
+        );
+        runsBody.appendChild(tr);
+      });
+    }
+
+    const hexWrap = $('cockpit-hex-groups');
+    hexWrap.replaceChildren();
+    const groupProjects = state.projects.length ? state.projects.slice(0, 3) : [{ project_id: settings.default_project_id || 'default' }];
+    groupProjects.forEach((proj) => {
+      const pid = proj.project_id;
+      const card = el('article', 'hex-group-card');
+      card.appendChild(el('div', 'hex-group-title', pid));
+      const cells = [];
+      services.forEach((svc) => {
+        const pSmoke = smokeForecasts.filter((f) => f.project_id === pid && f.resource_type === svc);
+        const pSec = secFindings.filter((f) => f.project_id === pid && f.resource_type === svc);
+        const isCrit = pSmoke.some((f) => f.status === 'critical_imminent') || pSec.some((f) => f.severity === 'CRITICAL');
+        const isWarn = pSmoke.some((f) => f.status === 'warning_trending') || pSec.some((f) => f.severity === 'HIGH');
+        const isWatch = pSmoke.some((f) => f.status === 'watch') || pSec.some((f) => f.severity === 'MEDIUM');
+        const st = isCrit ? 'critical' : (isWarn ? 'warning' : (isWatch ? 'watch' : 'healthy'));
+        cells.push({
+          status: st,
+          label: `${pid} / ${labels[svc]} — ${st} (${pSec.length} security, ${pSmoke.length} forecast)`,
+        });
+      });
+      const finAssess = (fin.assessments || []).filter((a) => a.project_id === pid);
+      cells.push({
+        status: finAssess.some((a) => a.severity === 'high') ? 'warning' : 'healthy',
+        label: `${pid} / FinOps — ${finAssess.length} assessment(s)`,
+      });
+      const pReports = state.reports.filter((r) => r.project_id === pid);
+      cells.push({
+        status: pReports.some((r) => r.delivery_status === 'no_contacts_found') ? 'warning' : 'healthy',
+        label: `${pid} / Essential Contacts — ${pReports.length} report(s)`,
+      });
+      const pRems = state.remediations.filter((r) => r.project_id === pid && r.status === 'pending_review');
+      cells.push({
+        status: pRems.length > 0 ? 'watch' : 'healthy',
+        label: `${pid} / Remediations — ${pRems.length} pending`,
+      });
+      card.appendChild(renderHexSvg(cells));
+      hexWrap.appendChild(card);
+    });
+
+    renderDonutChart('cockpit-donut-severity', 'cockpit-legend-severity', [
+      { label: 'CRITICAL', value: Number(bySev.CRITICAL || 0), color: '#ef4444', swatchClass: 'swatch-critical' },
+      { label: 'HIGH', value: Number(bySev.HIGH || 0), color: '#f97316', swatchClass: 'swatch-high' },
+      { label: 'MEDIUM', value: Number(bySev.MEDIUM || 0), color: '#eab308', swatchClass: 'swatch-medium' },
+      { label: 'LOW', value: Number(bySev.LOW || 0), color: '#38bdf8', swatchClass: 'swatch-low' },
+    ]);
+
+    const byKind = sec.by_kind || {};
+    const cveCount = Number(byKind.cve || 0);
+    const postureCount = Number(byKind.posture || 0);
+    const unfixableCount = Math.max(0, secTotal - Number(sec.fixable_count || 0));
+    renderDonutChart('cockpit-donut-kind', 'cockpit-legend-kind', [
+      { label: 'CVEs', value: cveCount, color: '#f43f5e', swatchClass: 'swatch-cve' },
+      { label: 'Posture', value: postureCount, color: '#eab308', swatchClass: 'swatch-medium' },
+      { label: 'Unfixable', value: unfixableCount, color: '#6366f1', swatchClass: 'swatch-unfixable' },
+      { label: 'Exploited', value: expCount, color: '#ef4444', swatchClass: 'swatch-critical' },
+    ]);
+
+    const topCves = $('cockpit-top-cves');
+    topCves.replaceChildren();
+    secFindings.filter((f) => f.finding_kind === 'cve').slice(0, 3).forEach((f) => {
+      const row = el('div', 'vuln-mini-row');
+      row.append(el('span', '', `${f.finding_id} (${f.resource_name})`), el('span', statusBadgeClass(f.severity.toLowerCase()), f.severity));
+      topCves.appendChild(row);
+    });
+    if (!topCves.childNodes.length) topCves.appendChild(el('span', 'muted', 'No active CVEs in scope.'));
+
+    const topPosture = $('cockpit-top-posture');
+    topPosture.replaceChildren();
+    secFindings.filter((f) => f.finding_kind === 'posture').slice(0, 3).forEach((f) => {
+      const row = el('div', 'vuln-mini-row');
+      row.append(el('span', '', `${f.finding_id} (${f.resource_name})`), el('span', statusBadgeClass(f.severity.toLowerCase()), f.severity));
+      topPosture.appendChild(row);
+    });
+    if (!topPosture.childNodes.length) topPosture.appendChild(el('span', 'muted', 'No posture baseline violations.'));
+  }
+
   async function refreshAll() {
     const [settings, projects] = await Promise.all([api('/v1/settings'), api('/v1/projects')]);
     state.projects = projects.projects || [];
@@ -771,6 +1078,7 @@
       ['Processes', loadProcesses],
       ['FinOps', loadFinops],
       ['Smoke Detector', loadSmokeDetector],
+      ['Security', loadSecurity],
       ['Reports', loadReports],
       ['Results', loadResults],
       ['Audit', loadAudit],
@@ -779,6 +1087,7 @@
       ['Users', loadUsers],
     ];
     const settled = await Promise.allSettled(loaders.map(([, fn]) => fn()));
+    renderCockpit();
     const errors = [];
     settled.forEach((res, idx) => {
       if (res.status === 'rejected') {
@@ -909,6 +1218,16 @@
     $('contacts-project').addEventListener('change', () => loadContacts().catch((e) => showBanner(e.message, true)));
     $('report-close-detail').addEventListener('click', () => $('report-detail-card').classList.add('hidden'));
     $('auth-retry-btn').addEventListener('click', () => window.location.reload());
+    $('cockpit-refresh-btn').addEventListener('click', () => refreshAll().catch((e) => showBanner(e.message, true)));
+    $('cockpit-quick-audit-btn').addEventListener('click', async () => {
+      try {
+        const run = await api('/v1/processes', { method: 'POST', body: JSON.stringify({ workflow: 'full_audit' }) });
+        showBanner(`Completed ${run.run_id}: ${run.summary}`);
+        await refreshAll();
+      } catch (err) {
+        showBanner(err.message, true);
+      }
+    });
 
     $('settings-form').addEventListener('submit', async (ev) => {
       ev.preventDefault();

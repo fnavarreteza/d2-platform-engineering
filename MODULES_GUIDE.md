@@ -1,4 +1,4 @@
-# Solution & Modules Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.7.3`)
+# Solution & Modules Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.8.0`)
 
 This document explains **why** the platform exists, **how** its layers fit together, and the exact **purpose, inputs, outputs, GCP integrations, and extension seams** of every module and file in the repository.
 
@@ -78,7 +78,7 @@ Each external GCP dependency is isolated behind a Python `Protocol` so teams can
 
 ---
 
-## 3. Master File Catalog (45 Repository Files)
+## 3. Master File Catalog (46 Repository Files)
 
 | Path | Layer | Role / Purpose |
 | :--- | :--- | :--- |
@@ -123,9 +123,10 @@ Each external GCP dependency is isolated behind a Python `Protocol` so teams can
 | `.dockerignore` | Container hygiene | Keeps local state, tests, docs, and Terraform files out of the Docker build context. |
 | `.gitignore` | VCS hygiene | Prevents committing secrets/local state (`terraform.tfvars`, `*.tfstate`, `tfplan`, `.venv/`, `__pycache__/`). |
 | `README.md` | Documentation | Repository landing page with quick overview and documentation links. |
-| `PROMPT.md` | Documentation | Self-contained verbatim build prompt to recreate the full `v0.7.3` platform from scratch. |
+| `PROMPT.md` | Documentation | Self-contained verbatim build prompt to recreate the full `v0.8.0` platform from scratch. |
 | `SPEC.md` | Documentation | Technical specification covering architecture, formulas, rule tables, REST/RBAC contracts, rollout plan, KPIs, and production hardening backlog. |
 | `DEPLOYMENT_GUIDE.md` | Documentation | Step-by-step bootstrap order, IAM setup, Terraform & Cloud Build commands, CLI flag reference, kill switch, troubleshooting, and teardown. |
+| `REDEPLOY_GUIDE.md` | Documentation | Step-by-step upgrade & redeployment playbook (code/UI-only, Terraform-only, full release upgrades, verification, and Cloud Run rollback). |
 | `MODULES_GUIDE.md` | Documentation | This file—solution purpose, module-by-module guide, data flows, and extension seams. |
 
 *(In Google Drive / GitHub, `gke-day2-platform.tar.gz` bundles the repository files with exact filenames and dotfiles preserved.)*

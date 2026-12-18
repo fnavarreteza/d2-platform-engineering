@@ -3,580 +3,757 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>GKE Day-2 Platform Console</title>
+  <title>Platform Engineering Cockpit — GCP Day-2 Control Plane</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-  <header class="topbar">
-    <div>
-      <h1>GCP Day-2 Engineering Platform</h1>
-      <p class="subtitle">Gemini + Google ADK · GKE, Cloud Run, Cloud SQL, GCE, Dataproc &amp; Vertex AI · FinOps Foundation · Smoke Detector</p>
-    </div>
-    <div class="topbar-meta">
-      <span id="active-scope-badge" class="badge badge-neutral">scope: --</span>
-      <span id="active-mode-badge" class="badge badge-notify">mode: --</span>
-      <span id="active-level-badge" class="badge badge-neutral">level: --</span>
-      <span id="auth-method-badge" class="badge badge-neutral">auth: --</span>
-      <span id="current-user-label" class="user-pill">Not signed in</span>
-      <a id="iap-logout-link" class="btn hidden" href="/_gcp_iap/clear_login_cookie">Switch Google Account</a>
-    </div>
-  </header>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Console Navigation">
+      <div class="brand-mark" title="GCP Day-2 Platform Engineering Cockpit">D2</div>
+      <nav class="nav-rail" aria-label="Console Sections">
+        <button class="tab active" data-tab="cockpit" title="Platform Engineering Cockpit">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/></svg>
+          <span>Cockpit</span>
+        </button>
+        <button class="tab" data-tab="setup" title="Setup & Scope">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Setup</span>
+        </button>
+        <button class="tab" data-tab="processes" title="Processes & Pipelines">
+          <svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          <span>Runs</span>
+        </button>
+        <button class="tab" data-tab="finops" title="FinOps Foundation">
+          <svg viewBox="0 0 24 24"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+          <span>FinOps</span>
+        </button>
+        <button class="tab" data-tab="smoke" title="Smoke Detector Forecasting">
+          <svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span>Smoke</span>
+        </button>
+        <button class="tab" data-tab="reports" title="Reports, Results & Audit">
+          <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          <span>Reports</span>
+        </button>
+        <button class="tab" data-tab="remediations" title="Manual Remediations">
+          <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span>Fixes</span>
+        </button>
+        <button class="tab" data-tab="users" title="Users & Essential Contacts">
+          <svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span>Users</span>
+        </button>
+      </nav>
+    </aside>
 
-  <nav class="tabs" aria-label="Console Sections">
-    <button class="tab active" data-tab="setup">Overview &amp; Setup</button>
-    <button class="tab" data-tab="processes">Processes</button>
-    <button class="tab" data-tab="finops">FinOps (Foundation)</button>
-    <button class="tab" data-tab="smoke">Smoke Detector</button>
-    <button class="tab" data-tab="reports">Reports &amp; Results</button>
-    <button class="tab" data-tab="remediations">Remediations</button>
-    <button class="tab" data-tab="users">Users &amp; Essential Contacts</button>
-  </nav>
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-title">
+          <div>
+            <h1>Platform Engineering Cockpit</h1>
+            <p class="subtitle">Gemini + Google ADK · GKE, Cloud Run, Cloud SQL, GCE, Dataproc &amp; Vertex AI · FinOps · Smoke Detector · SecOps</p>
+          </div>
+        </div>
+        <div class="topbar-meta">
+          <span id="active-scope-badge" class="badge badge-neutral">scope: --</span>
+          <span id="active-mode-badge" class="badge badge-notify">mode: --</span>
+          <span id="active-level-badge" class="badge badge-neutral">level: --</span>
+          <span id="auth-method-badge" class="badge badge-neutral">auth: --</span>
+          <span id="current-user-label" class="user-pill">Not signed in</span>
+          <button id="cockpit-refresh-btn" type="button" class="btn btn-sm">Refresh</button>
+          <a id="iap-logout-link" class="btn btn-sm hidden" href="/_gcp_iap/clear_login_cookie">Switch Google Account</a>
+        </div>
+      </header>
 
-  <main class="container">
-    <div id="status-banner" class="banner hidden" role="status"></div>
-    <section id="auth-gate-card" class="card auth-gate hidden" aria-live="polite">
-      <h2 id="auth-gate-title">Google Cloud Authentication Required</h2>
-      <p id="auth-gate-message" class="muted"></p>
-      <div class="actions">
-        <button id="auth-retry-btn" type="button" class="btn btn-primary">Sign in / Retry</button>
-        <a id="auth-switch-link" class="btn hidden" href="/_gcp_iap/clear_login_cookie">Switch Google Account</a>
-      </div>
-    </section>
+      <main class="container">
+        <div id="status-banner" class="banner hidden" role="status"></div>
+        <section id="auth-gate-card" class="card auth-gate hidden" aria-live="polite">
+          <h2 id="auth-gate-title">Google Cloud Authentication Required</h2>
+          <p id="auth-gate-message" class="muted"></p>
+          <div class="actions">
+            <button id="auth-retry-btn" type="button" class="btn btn-primary">Sign in / Retry</button>
+            <a id="auth-switch-link" class="btn hidden" href="/_gcp_iap/clear_login_cookie">Switch Google Account</a>
+          </div>
+        </section>
 
-    <section id="tab-setup" class="panel active">
-      <div class="kpi-grid">
-        <article class="card kpi"><span class="kpi-label">Operating Mode</span><strong id="kpi-mode">--</strong></article>
-        <article class="card kpi"><span class="kpi-label">Autonomy Tier</span><strong id="kpi-level">--</strong></article>
-        <article class="card kpi"><span class="kpi-label">Tracked Projects</span><strong id="kpi-projects">0</strong></article>
-        <article class="card kpi"><span class="kpi-label">Reports Generated</span><strong id="kpi-reports">0</strong></article>
-        <article class="card kpi"><span class="kpi-label">Pending Remediations</span><strong id="kpi-pending">0</strong></article>
-      </div>
+        <!-- TAB 1: PLATFORM ENGINEERING COCKPIT -->
+        <section id="tab-cockpit" class="panel active">
+          <div class="cockpit-grid">
+            <div class="cockpit-col">
+              <div>
+                <h2 class="cockpit-section-title">
+                  <span>Day-2 Platform Metrics</span>
+                  <button id="cockpit-quick-audit-btn" type="button" class="btn btn-primary btn-sm" data-requires="operator">Run Full Audit</button>
+                </h2>
+                <div class="dora-grid">
+                  <article class="dora-tile accent-emerald">
+                    <span class="dora-label">Tracked Projects</span>
+                    <div class="dora-value-row">
+                      <svg class="dora-icon" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+                      <span id="cockpit-metric-projects" class="dora-value">0</span>
+                    </div>
+                    <span id="cockpit-metric-scope-sub" class="dora-sub">scope: --</span>
+                  </article>
+                  <article class="dora-tile">
+                    <span class="dora-label">Est. FinOps Savings</span>
+                    <div class="dora-value-row">
+                      <svg class="dora-icon" viewBox="0 0 24 24"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+                      <span id="cockpit-metric-savings" class="dora-value">$0</span>
+                    </div>
+                    <span id="cockpit-metric-compliance-sub" class="dora-sub">label compliance: 0%</span>
+                  </article>
+                  <article id="cockpit-tile-smoke" class="dora-tile accent-warn">
+                    <span class="dora-label">Smoke Detector Risks</span>
+                    <div class="dora-value-row">
+                      <svg class="dora-icon" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                      <span id="cockpit-metric-smoke" class="dora-value">0</span>
+                    </div>
+                    <span id="cockpit-metric-smoke-sub" class="dora-sub">0 imminent · 0 warning</span>
+                  </article>
+                  <article id="cockpit-tile-sec" class="dora-tile accent-danger">
+                    <span class="dora-label">Security Findings</span>
+                    <div class="dora-value-row">
+                      <svg class="dora-icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                      <span id="cockpit-metric-sec" class="dora-value">0</span>
+                    </div>
+                    <span id="cockpit-metric-sec-sub" class="dora-sub">0 critical · 0 exploited</span>
+                  </article>
+                </div>
+              </div>
 
-      <article class="card">
-        <h2>Operating Mode &amp; Guardrail Setup</h2>
-        <p class="muted">Changes apply immediately for subsequent runs. Admin role required.</p>
-        <form id="settings-form" class="form-stack">
-          <fieldset class="mode-group">
-            <legend>Execution Mode</legend>
-            <label class="mode-option">
-              <input type="radio" name="execution_mode" value="dry_run">
-              <span><strong>Dry Run</strong><small>Simulate checks and resolve contacts only. No PRs, cluster mutations, or notifications sent.</small></span>
-            </label>
-            <label class="mode-option">
-              <input type="radio" name="execution_mode" value="notification_only">
-              <span><strong>Notification Only (Report)</strong><small>Read-only evaluation. Deliver structured reports to each project's GCP Essential Contacts.</small></span>
-            </label>
-            <label class="mode-option">
-              <input type="radio" name="execution_mode" value="automatic">
-              <span><strong>Automatic</strong><small>Execute bounded actions when PolicyGate, confidence, and Tier-0 checks pass; otherwise send report.</small></span>
-            </label>
-          </fieldset>
+              <div>
+                <h2 class="cockpit-section-title">Platform Infrastructure Health Across Services</h2>
+                <div class="slo-top-grid">
+                  <article class="slo-card">
+                    <div class="slo-card-title">FinOps &amp; Governance Posture</div>
+                    <div class="slo-metrics-row">
+                      <div>
+                        <span class="slo-metric-label">Label Compliance</span>
+                        <span id="cockpit-slo-compliance" class="slo-metric-val good">0%</span>
+                      </div>
+                      <div>
+                        <span class="slo-metric-label">Assessments</span>
+                        <span id="cockpit-slo-finops-count" class="slo-metric-val">0</span>
+                      </div>
+                      <div>
+                        <span class="slo-metric-label">Pending Fixes</span>
+                        <span id="cockpit-slo-pending" class="slo-metric-val warn">0</span>
+                      </div>
+                    </div>
+                  </article>
+                  <article class="slo-card">
+                    <div class="slo-card-title">Security &amp; Reliability Readiness</div>
+                    <div class="slo-metrics-row">
+                      <div>
+                        <span class="slo-metric-label">Fixable Ratio</span>
+                        <span id="cockpit-slo-fixable" class="slo-metric-val good">0%</span>
+                      </div>
+                      <div>
+                        <span class="slo-metric-label">Monitored Series</span>
+                        <span id="cockpit-slo-series" class="slo-metric-val">0</span>
+                      </div>
+                      <div>
+                        <span class="slo-metric-label">Reports Sent</span>
+                        <span id="cockpit-slo-reports" class="slo-metric-val">0</span>
+                      </div>
+                    </div>
+                  </article>
+                </div>
+                <div id="cockpit-service-strip" class="service-slo-strip"></div>
+              </div>
 
-          <div class="form-grid">
-            <label>
-              Autonomy Level
-              <select id="setting-level">
-                <option value="L0">L0 — Observer (read-only)</option>
-                <option value="L1">L1 — PR Copilot (GitOps PRs)</option>
-                <option value="L2">L2 — Assisted Execution</option>
-                <option value="L3">L3 — Bounded Autonomy</option>
-              </select>
-            </label>
-            <label>
-              Min Auto-Execution Confidence (0.0–1.0)
-              <input id="setting-confidence" type="number" step="0.01" min="0" max="1" required>
-            </label>
-            <label>
-              Max Blast Radius Ratio (0.01–1.0)
-              <input id="setting-blast-radius" type="number" step="0.01" min="0.01" max="1" required>
-            </label>
-            <label>
-              Default GCP Project
-              <select id="setting-project" required></select>
-            </label>
-            <label>
-              Default Scope
-              <select id="setting-scope-type">
-                <option value="single_project">Single Project</option>
-                <option value="multi_project">Selected Projects (Checkboxes)</option>
-                <option value="folder">Folder</option>
-                <option value="organization">Entire Organization</option>
-              </select>
-            </label>
-            <label id="setting-folder-wrap" class="hidden">
-              GCP Folder ID
-              <input id="setting-folder-id" type="text" placeholder="987654321098">
-            </label>
+              <div>
+                <h2 class="cockpit-section-title">Pipeline &amp; Workflow Executions</h2>
+                <article class="card card-flush">
+                  <div class="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Run ID</th>
+                          <th>Workflow</th>
+                          <th>Scope</th>
+                          <th>Mode</th>
+                          <th>Status</th>
+                          <th>Findings</th>
+                        </tr>
+                      </thead>
+                      <tbody id="cockpit-runs-body"></tbody>
+                    </table>
+                  </div>
+                </article>
+              </div>
+            </div>
+
+            <div class="cockpit-col">
+              <div>
+                <h2 class="cockpit-section-title">Platform Tool &amp; Service Health</h2>
+                <div id="cockpit-hex-groups" class="hex-groups"></div>
+              </div>
+
+              <div>
+                <h2 class="cockpit-section-title">Platform Vulnerabilities &amp; Posture</h2>
+                <div class="donut-grid">
+                  <article class="donut-card">
+                    <h3 class="donut-title">Findings by Severity</h3>
+                    <svg id="cockpit-donut-severity" class="donut-svg" viewBox="0 0 160 160" role="img" aria-label="Security findings by severity"></svg>
+                    <div id="cockpit-legend-severity" class="donut-legend"></div>
+                    <div id="cockpit-top-cves" class="vuln-mini-list"></div>
+                  </article>
+                  <article class="donut-card">
+                    <h3 class="donut-title">Remediation &amp; Category Mix</h3>
+                    <svg id="cockpit-donut-kind" class="donut-svg" viewBox="0 0 160 160" role="img" aria-label="Security findings by kind"></svg>
+                    <div id="cockpit-legend-kind" class="donut-legend"></div>
+                    <div id="cockpit-top-posture" class="vuln-mini-list"></div>
+                  </article>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: OVERVIEW & SETUP -->
+        <section id="tab-setup" class="panel">
+          <div class="kpi-grid">
+            <article class="card kpi"><span class="kpi-label">Operating Mode</span><strong id="kpi-mode">--</strong></article>
+            <article class="card kpi"><span class="kpi-label">Autonomy Tier</span><strong id="kpi-level">--</strong></article>
+            <article class="card kpi"><span class="kpi-label">Tracked Projects</span><strong id="kpi-projects">0</strong></article>
+            <article class="card kpi"><span class="kpi-label">Reports Generated</span><strong id="kpi-reports">0</strong></article>
+            <article class="card kpi"><span class="kpi-label">Pending Remediations</span><strong id="kpi-pending">0</strong></article>
           </div>
 
-          <fieldset class="project-picker">
-            <legend>Organization Projects Included in Solution</legend>
-            <div class="project-picker-toolbar">
-              <label class="picker-org-input">
-                GCP Organization ID
-                <input id="setting-org-id" type="text" placeholder="123456789012">
+          <article class="card">
+            <h2>Operating Mode &amp; Guardrail Setup</h2>
+            <p class="muted">Changes apply immediately for subsequent runs. Admin role required.</p>
+            <form id="settings-form" class="form-stack">
+              <fieldset class="mode-group">
+                <legend>Execution Mode</legend>
+                <label class="mode-option">
+                  <input type="radio" name="execution_mode" value="dry_run">
+                  <span><strong>Dry Run</strong><small>Simulate checks and resolve contacts only. No PRs, cluster mutations, or notifications sent.</small></span>
+                </label>
+                <label class="mode-option">
+                  <input type="radio" name="execution_mode" value="notification_only">
+                  <span><strong>Notification Only (Report)</strong><small>Read-only evaluation. Deliver structured reports to each project's GCP Essential Contacts.</small></span>
+                </label>
+                <label class="mode-option">
+                  <input type="radio" name="execution_mode" value="automatic">
+                  <span><strong>Automatic</strong><small>Execute bounded actions when PolicyGate, confidence, and Tier-0 checks pass; otherwise send report.</small></span>
+                </label>
+              </fieldset>
+
+              <div class="form-grid">
+                <label>
+                  Autonomy Level
+                  <select id="setting-level">
+                    <option value="L0">L0 — Observer (read-only)</option>
+                    <option value="L1">L1 — PR Copilot (GitOps PRs)</option>
+                    <option value="L2">L2 — Assisted Execution</option>
+                    <option value="L3">L3 — Bounded Autonomy</option>
+                  </select>
+                </label>
+                <label>
+                  Min Auto-Execution Confidence (0.0–1.0)
+                  <input id="setting-confidence" type="number" step="0.01" min="0" max="1" required>
+                </label>
+                <label>
+                  Max Blast Radius Ratio (0.01–1.0)
+                  <input id="setting-blast-radius" type="number" step="0.01" min="0.01" max="1" required>
+                </label>
+                <label>
+                  Default GCP Project
+                  <select id="setting-project" required></select>
+                </label>
+                <label>
+                  Default Scope
+                  <select id="setting-scope-type">
+                    <option value="single_project">Single Project</option>
+                    <option value="multi_project">Selected Projects (Checkboxes)</option>
+                    <option value="folder">Folder</option>
+                    <option value="organization">Entire Organization</option>
+                  </select>
+                </label>
+                <label id="setting-folder-wrap" class="hidden">
+                  GCP Folder ID
+                  <input id="setting-folder-id" type="text" placeholder="987654321098">
+                </label>
+              </div>
+
+              <fieldset class="project-picker">
+                <legend>Organization Projects Included in Solution</legend>
+                <div class="project-picker-toolbar">
+                  <label class="picker-org-input">
+                    GCP Organization ID
+                    <input id="setting-org-id" type="text" placeholder="123456789012">
+                  </label>
+                  <button id="setting-load-org-projects-btn" type="button" class="btn">Load Org Projects</button>
+                  <input id="setting-project-search" type="search" class="picker-search" placeholder="Filter projects..." aria-label="Filter organization projects">
+                  <button id="setting-projects-all-btn" type="button" class="btn">Select All</button>
+                  <button id="setting-projects-clear-btn" type="button" class="btn">Clear</button>
+                  <span id="setting-projects-count" class="badge badge-neutral">0 selected</span>
+                </div>
+                <p id="setting-projects-hint" class="muted">Select the organization projects you want this solution to monitor and evaluate. Unchecking a project automatically uses Selected Projects scope.</p>
+                <div id="setting-project-checklist" class="project-checklist" role="group" aria-label="Organization project selection"></div>
+              </fieldset>
+
+              <fieldset class="check-grid">
+                <legend>Enabled GCP Services</legend>
+                <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="gke"> GKE</label>
+                <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="cloud_run"> Cloud Run</label>
+                <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="cloud_sql"> Cloud SQL</label>
+                <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="gce"> GCE</label>
+                <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="dataproc"> Dataproc</label>
+                <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="vertex_ai"> Vertex AI</label>
+              </fieldset>
+
+              <div class="actions">
+                <button type="submit" class="btn btn-primary" data-requires="admin">Save Setup</button>
+              </div>
+            </form>
+          </article>
+        </section>
+
+        <!-- TAB 3: PROCESSES -->
+        <section id="tab-processes" class="panel">
+          <article class="card">
+            <h2>Run Day-2 Process</h2>
+            <form id="process-form" class="form-stack">
+              <div class="form-grid">
+                <label>
+                  Evaluation Scope
+                  <select id="proc-scope-type">
+                    <option value="single_project">Single Project</option>
+                    <option value="multi_project">Selected Projects (Checkboxes)</option>
+                    <option value="folder">Folder</option>
+                    <option value="organization">Entire Organization</option>
+                  </select>
+                </label>
+                <label id="proc-single-wrap">
+                  GCP Project
+                  <select id="proc-project"></select>
+                </label>
+                <label id="proc-folder-wrap" class="hidden">
+                  GCP Folder ID
+                  <input id="proc-folder-id" type="text" placeholder="987654321098">
+                </label>
+                <label id="proc-org-wrap" class="hidden">
+                  GCP Organization ID
+                  <input id="proc-org-id" type="text" placeholder="123456789012">
+                </label>
+                <label>
+                  Location (optional region/zone)
+                  <input id="proc-location" type="text" placeholder="us-central1">
+                </label>
+                <label>
+                  Workflow
+                  <select id="proc-workflow">
+                    <option value="full_audit">Full Audit (SRE + Drift + FinOps + SecOps + Smoke)</option>
+                    <option value="sre_triage">SRE Triage</option>
+                    <option value="smoke_detector">Smoke Detector (Forecast)</option>
+                    <option value="drift_check">Configuration Drift Check</option>
+                    <option value="finops">FinOps (Foundation Assessment)</option>
+                    <option value="secops">SecOps / Vulnerabilities</option>
+                  </select>
+                </label>
+                <label>
+                  Mode Override
+                  <select id="proc-mode">
+                    <option value="">Use Platform Default</option>
+                    <option value="dry_run">Dry Run</option>
+                    <option value="notification_only">Notification Only (Report)</option>
+                    <option value="automatic">Automatic</option>
+                  </select>
+                </label>
+              </div>
+              <fieldset id="proc-multi-wrap" class="project-picker hidden">
+                <legend>Projects to Evaluate in This Run</legend>
+                <div class="project-picker-toolbar">
+                  <button id="proc-projects-all-btn" type="button" class="btn">Select All</button>
+                  <button id="proc-projects-clear-btn" type="button" class="btn">Clear</button>
+                  <span id="proc-projects-count" class="badge badge-neutral">0 selected</span>
+                </div>
+                <div id="proc-project-checklist" class="project-checklist" role="group" aria-label="Process target project selection"></div>
+              </fieldset>
+              <fieldset class="check-grid">
+                <legend>Services to Evaluate</legend>
+                <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="gke" checked> GKE</label>
+                <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="cloud_run" checked> Cloud Run</label>
+                <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="cloud_sql" checked> Cloud SQL</label>
+                <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="gce" checked> GCE</label>
+                <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="dataproc" checked> Dataproc</label>
+                <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="vertex_ai" checked> Vertex AI</label>
+              </fieldset>
+              <label>
+                Desired Resource Specs JSON (optional, for drift check)
+                <textarea id="proc-manifests" rows="2" placeholder='[{"name":"orders-pg-primary","resource_type":"cloud_sql","config":{"public_ip":"false"}}]'></textarea>
               </label>
-              <button id="setting-load-org-projects-btn" type="button" class="btn">Load Org Projects</button>
-              <input id="setting-project-search" type="search" class="picker-search" placeholder="Filter projects..." aria-label="Filter organization projects">
-              <button id="setting-projects-all-btn" type="button" class="btn">Select All</button>
-              <button id="setting-projects-clear-btn" type="button" class="btn">Clear</button>
-              <span id="setting-projects-count" class="badge badge-neutral">0 selected</span>
+              <div class="actions">
+                <button id="proc-preview-scope-btn" type="button" class="btn">Preview Target Projects</button>
+                <button type="submit" class="btn btn-primary" data-requires="operator">Launch Process</button>
+                <span id="proc-scope-preview" class="muted"></span>
+              </div>
+            </form>
+          </article>
+
+          <article class="card">
+            <h2>Process History</h2>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Run ID</th>
+                    <th>Scope / Projects</th>
+                    <th>Services</th>
+                    <th>Workflow</th>
+                    <th>Mode</th>
+                    <th>Status</th>
+                    <th>Summary</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="processes-body"></tbody>
+              </table>
             </div>
-            <p id="setting-projects-hint" class="muted">Select the organization projects you want this solution to monitor and evaluate. Unchecking a project automatically uses Selected Projects scope.</p>
-            <div id="setting-project-checklist" class="project-checklist" role="group" aria-label="Organization project selection"></div>
-          </fieldset>
+          </article>
+        </section>
 
-          <fieldset class="check-grid">
-            <legend>Enabled GCP Services</legend>
-            <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="gke"> GKE</label>
-            <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="cloud_run"> Cloud Run</label>
-            <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="cloud_sql"> Cloud SQL</label>
-            <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="gce"> GCE</label>
-            <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="dataproc"> Dataproc</label>
-            <label class="inline-check"><input type="checkbox" name="setting_resource_type" value="vertex_ai"> Vertex AI</label>
-          </fieldset>
-
-          <div class="actions">
-            <button type="submit" class="btn btn-primary" data-requires="admin">Save Setup</button>
+        <!-- TAB 4: FINOPS -->
+        <section id="tab-finops" class="panel">
+          <div class="kpi-grid">
+            <article class="card kpi"><span class="kpi-label">Est. Monthly Cost (Ref.)</span><strong id="finops-kpi-cost">$0</strong></article>
+            <article class="card kpi"><span class="kpi-label">Est. Monthly Savings (Ref.)</span><strong id="finops-kpi-savings">$0</strong></article>
+            <article class="card kpi"><span class="kpi-label">Allocation Label Compliance</span><strong id="finops-kpi-compliance">0%</strong></article>
+            <article class="card kpi"><span class="kpi-label">FinOps Assessments</span><strong id="finops-kpi-count">0</strong></article>
           </div>
-        </form>
-      </article>
-    </section>
-
-    <section id="tab-processes" class="panel">
-      <article class="card">
-        <h2>Run Day-2 Process</h2>
-        <form id="process-form" class="form-stack">
-          <div class="form-grid">
-            <label>
-              Evaluation Scope
-              <select id="proc-scope-type">
-                <option value="single_project">Single Project</option>
-                <option value="multi_project">Selected Projects (Checkboxes)</option>
-                <option value="folder">Folder</option>
-                <option value="organization">Entire Organization</option>
-              </select>
-            </label>
-            <label id="proc-single-wrap">
-              GCP Project
-              <select id="proc-project"></select>
-            </label>
-            <label id="proc-folder-wrap" class="hidden">
-              GCP Folder ID
-              <input id="proc-folder-id" type="text" placeholder="987654321098">
-            </label>
-            <label id="proc-org-wrap" class="hidden">
-              GCP Organization ID
-              <input id="proc-org-id" type="text" placeholder="123456789012">
-            </label>
-            <label>
-              Location (optional region/zone)
-              <input id="proc-location" type="text" placeholder="us-central1">
-            </label>
-            <label>
-              Workflow
-              <select id="proc-workflow">
-                <option value="full_audit">Full Audit (SRE + Drift + FinOps + SecOps + Smoke)</option>
-                <option value="sre_triage">SRE Triage</option>
-                <option value="smoke_detector">Smoke Detector (Forecast)</option>
-                <option value="drift_check">Configuration Drift Check</option>
-                <option value="finops">FinOps (Foundation Assessment)</option>
-                <option value="secops">SecOps / Vulnerabilities</option>
-              </select>
-            </label>
-            <label>
-              Mode Override
-              <select id="proc-mode">
-                <option value="">Use Platform Default</option>
-                <option value="dry_run">Dry Run</option>
-                <option value="notification_only">Notification Only (Report)</option>
-                <option value="automatic">Automatic</option>
-              </select>
-            </label>
-          </div>
-          <fieldset id="proc-multi-wrap" class="project-picker hidden">
-            <legend>Projects to Evaluate in This Run</legend>
-            <div class="project-picker-toolbar">
-              <button id="proc-projects-all-btn" type="button" class="btn">Select All</button>
-              <button id="proc-projects-clear-btn" type="button" class="btn">Clear</button>
-              <span id="proc-projects-count" class="badge badge-neutral">0 selected</span>
+          <article class="card">
+            <div class="section-head">
+              <h2>Per-Service FinOps Foundation Assessments</h2>
+              <div class="filters">
+                <select id="finops-filter-service">
+                  <option value="">All services</option>
+                  <option value="gke">GKE</option>
+                  <option value="cloud_run">Cloud Run</option>
+                  <option value="cloud_sql">Cloud SQL</option>
+                  <option value="gce">GCE</option>
+                  <option value="dataproc">Dataproc</option>
+                  <option value="vertex_ai">Vertex AI</option>
+                </select>
+                <button id="finops-refresh-btn" type="button" class="btn">Refresh</button>
+                <button id="finops-dispatch-btn" type="button" class="btn btn-primary" data-requires="operator">Run &amp; Dispatch</button>
+              </div>
             </div>
-            <div id="proc-project-checklist" class="project-checklist" role="group" aria-label="Process target project selection"></div>
-          </fieldset>
-          <fieldset class="check-grid">
-            <legend>Services to Evaluate</legend>
-            <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="gke" checked> GKE</label>
-            <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="cloud_run" checked> Cloud Run</label>
-            <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="cloud_sql" checked> Cloud SQL</label>
-            <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="gce" checked> GCE</label>
-            <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="dataproc" checked> Dataproc</label>
-            <label class="inline-check"><input type="checkbox" name="proc_resource_type" value="vertex_ai" checked> Vertex AI</label>
-          </fieldset>
-          <label>
-            Desired Resource Specs JSON (optional, for drift check)
-            <textarea id="proc-manifests" rows="2" placeholder='[{"name":"orders-pg-primary","resource_type":"cloud_sql","config":{"public_ip":"false"}}]'></textarea>
-          </label>
-          <div class="actions">
-            <button id="proc-preview-scope-btn" type="button" class="btn">Preview Target Projects</button>
-            <button type="submit" class="btn btn-primary" data-requires="operator">Launch Process</button>
-            <span id="proc-scope-preview" class="muted"></span>
+            <p id="finops-basis-note" class="muted">Reference list-price USD estimates for prioritization (not Cloud Billing invoice actuals).</p>
+            <div id="finops-capability-chips" class="pill-row"></div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Rule</th>
+                    <th>Domain / Capability</th>
+                    <th>Project / Service / Resource</th>
+                    <th>Severity</th>
+                    <th>Est. Savings / mo</th>
+                    <th>Recommendation</th>
+                  </tr>
+                </thead>
+                <tbody id="finops-body"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- TAB 5: SMOKE DETECTOR -->
+        <section id="tab-smoke" class="panel">
+          <div class="kpi-grid">
+            <article class="card kpi"><span class="kpi-label">Critical Imminent</span><strong id="smoke-kpi-imminent">0</strong></article>
+            <article class="card kpi"><span class="kpi-label">Warning Trending</span><strong id="smoke-kpi-warning">0</strong></article>
+            <article class="card kpi"><span class="kpi-label">Watch</span><strong id="smoke-kpi-watch">0</strong></article>
+            <article class="card kpi"><span class="kpi-label">Monitored Series</span><strong id="smoke-kpi-series">0</strong></article>
           </div>
-        </form>
-      </article>
+          <article class="card">
+            <div class="section-head">
+              <h2>Predictive Smoke Detector Forecasts</h2>
+              <div class="filters">
+                <select id="smoke-filter-service">
+                  <option value="">All services</option>
+                  <option value="gke">GKE</option>
+                  <option value="cloud_run">Cloud Run</option>
+                  <option value="cloud_sql">Cloud SQL</option>
+                  <option value="gce">GCE</option>
+                  <option value="dataproc">Dataproc</option>
+                  <option value="vertex_ai">Vertex AI</option>
+                </select>
+                <select id="smoke-horizon">
+                  <option value="6">Horizon: 6h</option>
+                  <option value="12">Horizon: 12h</option>
+                  <option value="24" selected>Horizon: 24h</option>
+                  <option value="48">Horizon: 48h</option>
+                </select>
+                <label class="inline-check">
+                  <input id="smoke-include-healthy" type="checkbox"> Include healthy
+                </label>
+                <button id="smoke-refresh-btn" type="button" class="btn">Refresh</button>
+                <button id="smoke-dispatch-btn" type="button" class="btn btn-primary" data-requires="operator">Run &amp; Dispatch Alerts</button>
+              </div>
+            </div>
+            <p class="muted">Combines OLS linear trend time-to-breach, prior-window EWMA z-score spike detection, and slope acceleration.</p>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Status / Risk</th>
+                    <th>Project / Service / Resource</th>
+                    <th>Metric</th>
+                    <th>Current / Crit</th>
+                    <th>Trend (Sparkline)</th>
+                    <th>ETA to Breach</th>
+                    <th>Predicted Issue &amp; Recommendation</th>
+                  </tr>
+                </thead>
+                <tbody id="smoke-body"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
 
-      <article class="card">
-        <h2>Process History</h2>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Run ID</th>
-                <th>Scope / Projects</th>
-                <th>Services</th>
-                <th>Workflow</th>
-                <th>Mode</th>
-                <th>Status</th>
-                <th>Summary</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody id="processes-body"></tbody>
-          </table>
-        </div>
-      </article>
-    </section>
+        <!-- TAB 6: REPORTS & RESULTS -->
+        <section id="tab-reports" class="panel">
+          <article class="card">
+            <div class="section-head">
+              <h2>Essential Contacts Reports</h2>
+              <div class="filters">
+                <select id="report-filter-project"><option value="">All projects</option></select>
+                <select id="report-filter-service">
+                  <option value="">All services</option>
+                  <option value="gke">GKE</option>
+                  <option value="cloud_run">Cloud Run</option>
+                  <option value="cloud_sql">Cloud SQL</option>
+                  <option value="gce">GCE</option>
+                  <option value="dataproc">Dataproc</option>
+                  <option value="vertex_ai">Vertex AI</option>
+                </select>
+                <select id="report-filter-disposition">
+                  <option value="">All dispositions</option>
+                  <option value="dry_run">Dry Run</option>
+                  <option value="notification_only">Notification Only</option>
+                </select>
+                <input id="report-filter-query" type="search" placeholder="Search summary or recipient">
+                <button id="report-filter-btn" type="button" class="btn">Filter</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Report ID</th>
+                    <th>Project</th>
+                    <th>Service / Resource</th>
+                    <th>Tier</th>
+                    <th>Delivery</th>
+                    <th>Recipients</th>
+                    <th>Summary</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="reports-body"></tbody>
+              </table>
+            </div>
+          </article>
 
-    <section id="tab-finops" class="panel">
-      <div class="kpi-grid">
-        <article class="card kpi"><span class="kpi-label">Est. Monthly Cost (Ref.)</span><strong id="finops-kpi-cost">$0</strong></article>
-        <article class="card kpi"><span class="kpi-label">Est. Monthly Savings (Ref.)</span><strong id="finops-kpi-savings">$0</strong></article>
-        <article class="card kpi"><span class="kpi-label">Allocation Label Compliance</span><strong id="finops-kpi-compliance">0%</strong></article>
-        <article class="card kpi"><span class="kpi-label">FinOps Assessments</span><strong id="finops-kpi-count">0</strong></article>
-      </div>
-      <article class="card">
-        <div class="section-head">
-          <h2>Per-Service FinOps Foundation Assessments</h2>
-          <div class="filters">
-            <select id="finops-filter-service">
-              <option value="">All services</option>
-              <option value="gke">GKE</option>
-              <option value="cloud_run">Cloud Run</option>
-              <option value="cloud_sql">Cloud SQL</option>
-              <option value="gce">GCE</option>
-              <option value="dataproc">Dataproc</option>
-              <option value="vertex_ai">Vertex AI</option>
-            </select>
-            <button id="finops-refresh-btn" type="button" class="btn">Refresh</button>
-            <button id="finops-dispatch-btn" type="button" class="btn btn-primary" data-requires="operator">Run &amp; Dispatch</button>
-          </div>
-        </div>
-        <p id="finops-basis-note" class="muted">Reference list-price USD estimates for prioritization (not Cloud Billing invoice actuals).</p>
-        <div id="finops-capability-chips" class="pill-row"></div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Rule</th>
-                <th>Domain / Capability</th>
-                <th>Project / Service / Resource</th>
-                <th>Severity</th>
-                <th>Est. Savings / mo</th>
-                <th>Recommendation</th>
-              </tr>
-            </thead>
-            <tbody id="finops-body"></tbody>
-          </table>
-        </div>
-      </article>
-    </section>
+          <article id="report-detail-card" class="card hidden">
+            <div class="section-head">
+              <h3 id="report-detail-title">Report Detail</h3>
+              <div class="actions">
+                <a id="report-download-md" class="btn" href="#">Download Markdown</a>
+                <a id="report-download-json" class="btn" href="#">Download JSON</a>
+                <button id="report-close-detail" type="button" class="btn">Close</button>
+              </div>
+            </div>
+            <p id="report-detail-meta" class="muted"></p>
+            <p id="report-detail-reason"></p>
+            <p id="report-detail-recommendation"></p>
+            <pre id="report-detail-patch" class="code-block"></pre>
+          </article>
 
-    <section id="tab-smoke" class="panel">
-      <div class="kpi-grid">
-        <article class="card kpi"><span class="kpi-label">Critical Imminent</span><strong id="smoke-kpi-imminent">0</strong></article>
-        <article class="card kpi"><span class="kpi-label">Warning Trending</span><strong id="smoke-kpi-warning">0</strong></article>
-        <article class="card kpi"><span class="kpi-label">Watch</span><strong id="smoke-kpi-watch">0</strong></article>
-        <article class="card kpi"><span class="kpi-label">Monitored Series</span><strong id="smoke-kpi-series">0</strong></article>
-      </div>
-      <article class="card">
-        <div class="section-head">
-          <h2>Predictive Smoke Detector Forecasts</h2>
-          <div class="filters">
-            <select id="smoke-filter-service">
-              <option value="">All services</option>
-              <option value="gke">GKE</option>
-              <option value="cloud_run">Cloud Run</option>
-              <option value="cloud_sql">Cloud SQL</option>
-              <option value="gce">GCE</option>
-              <option value="dataproc">Dataproc</option>
-              <option value="vertex_ai">Vertex AI</option>
-            </select>
-            <select id="smoke-horizon">
-              <option value="6">Horizon: 6h</option>
-              <option value="12">Horizon: 12h</option>
-              <option value="24" selected>Horizon: 24h</option>
-              <option value="48">Horizon: 48h</option>
-            </select>
-            <label class="inline-check">
-              <input id="smoke-include-healthy" type="checkbox"> Include healthy
-            </label>
-            <button id="smoke-refresh-btn" type="button" class="btn">Refresh</button>
-            <button id="smoke-dispatch-btn" type="button" class="btn btn-primary" data-requires="operator">Run &amp; Dispatch Alerts</button>
-          </div>
-        </div>
-        <p class="muted">Combines OLS linear trend time-to-breach, prior-window EWMA z-score spike detection, and slope acceleration.</p>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Status / Risk</th>
-                <th>Project / Service / Resource</th>
-                <th>Metric</th>
-                <th>Current / Crit</th>
-                <th>Trend (Sparkline)</th>
-                <th>ETA to Breach</th>
-                <th>Predicted Issue &amp; Recommendation</th>
-              </tr>
-            </thead>
-            <tbody id="smoke-body"></tbody>
-          </table>
-        </div>
-      </article>
-    </section>
+          <article class="card">
+            <div class="section-head">
+              <h2>Scan Results</h2>
+              <div class="filters">
+                <select id="result-filter-service">
+                  <option value="">All services</option>
+                  <option value="gke">GKE</option>
+                  <option value="cloud_run">Cloud Run</option>
+                  <option value="cloud_sql">Cloud SQL</option>
+                  <option value="gce">GCE</option>
+                  <option value="dataproc">Dataproc</option>
+                  <option value="vertex_ai">Vertex AI</option>
+                </select>
+                <select id="result-filter-category">
+                  <option value="">All categories</option>
+                  <option value="sre">SRE</option>
+                  <option value="smoke_detector">Smoke Detector</option>
+                  <option value="drift">Drift</option>
+                  <option value="finops">FinOps</option>
+                  <option value="cve">CVE</option>
+                  <option value="posture">Security Posture</option>
+                </select>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Project</th>
+                    <th>Service</th>
+                    <th>Location / Resource</th>
+                    <th>Category</th>
+                    <th>Severity</th>
+                    <th>Summary</th>
+                  </tr>
+                </thead>
+                <tbody id="results-body"></tbody>
+              </table>
+            </div>
+          </article>
 
-    <section id="tab-reports" class="panel">
-      <article class="card">
-        <div class="section-head">
-          <h2>Essential Contacts Reports</h2>
-          <div class="filters">
-            <select id="report-filter-project"><option value="">All projects</option></select>
-            <select id="report-filter-service">
-              <option value="">All services</option>
-              <option value="gke">GKE</option>
-              <option value="cloud_run">Cloud Run</option>
-              <option value="cloud_sql">Cloud SQL</option>
-              <option value="gce">GCE</option>
-              <option value="dataproc">Dataproc</option>
-              <option value="vertex_ai">Vertex AI</option>
-            </select>
-            <select id="report-filter-disposition">
-              <option value="">All dispositions</option>
-              <option value="dry_run">Dry Run</option>
-              <option value="notification_only">Notification Only</option>
-            </select>
-            <input id="report-filter-query" type="search" placeholder="Search summary or recipient">
-            <button id="report-filter-btn" type="button" class="btn">Filter</button>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Report ID</th>
-                <th>Project</th>
-                <th>Service / Resource</th>
-                <th>Tier</th>
-                <th>Delivery</th>
-                <th>Recipients</th>
-                <th>Summary</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody id="reports-body"></tbody>
-          </table>
-        </div>
-      </article>
+          <article class="card">
+            <h2>Audit Log (Day2Audit)</h2>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Timestamp (UTC)</th>
+                    <th>Actor / Agent</th>
+                    <th>Operation</th>
+                    <th>Level</th>
+                    <th>Allowed</th>
+                    <th>Summary</th>
+                  </tr>
+                </thead>
+                <tbody id="audit-body"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
 
-      <article id="report-detail-card" class="card hidden">
-        <div class="section-head">
-          <h3 id="report-detail-title">Report Detail</h3>
-          <div class="actions">
-            <a id="report-download-md" class="btn" href="#">Download Markdown</a>
-            <a id="report-download-json" class="btn" href="#">Download JSON</a>
-            <button id="report-close-detail" type="button" class="btn">Close</button>
-          </div>
-        </div>
-        <p id="report-detail-meta" class="muted"></p>
-        <p id="report-detail-reason"></p>
-        <p id="report-detail-recommendation"></p>
-        <pre id="report-detail-patch" class="code-block"></pre>
-      </article>
+        <!-- TAB 7: REMEDIATIONS -->
+        <section id="tab-remediations" class="panel">
+          <article class="card">
+            <div class="section-head">
+              <h2>Manual Remediation Queue</h2>
+              <div class="filters">
+                <select id="rem-filter-service">
+                  <option value="">All services</option>
+                  <option value="gke">GKE</option>
+                  <option value="cloud_run">Cloud Run</option>
+                  <option value="cloud_sql">Cloud SQL</option>
+                  <option value="gce">GCE</option>
+                  <option value="dataproc">Dataproc</option>
+                  <option value="vertex_ai">Vertex AI</option>
+                </select>
+                <select id="rem-filter-status">
+                  <option value="">All statuses</option>
+                  <option value="pending_review">Pending Review</option>
+                  <option value="approved">Approved</option>
+                  <option value="dry_run_preview">Dry Run Preview</option>
+                  <option value="executed">Executed</option>
+                  <option value="rejected">Rejected</option>
+                </select>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Project / Service / Resource</th>
+                    <th>Tier</th>
+                    <th>Confidence</th>
+                    <th>Status</th>
+                    <th>Summary &amp; Recommendation</th>
+                    <th>Manual Controls</th>
+                  </tr>
+                </thead>
+                <tbody id="remediations-body"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
 
-      <article class="card">
-        <div class="section-head">
-          <h2>Scan Results</h2>
-          <div class="filters">
-            <select id="result-filter-service">
-              <option value="">All services</option>
-              <option value="gke">GKE</option>
-              <option value="cloud_run">Cloud Run</option>
-              <option value="cloud_sql">Cloud SQL</option>
-              <option value="gce">GCE</option>
-              <option value="dataproc">Dataproc</option>
-              <option value="vertex_ai">Vertex AI</option>
-            </select>
-            <select id="result-filter-category">
-              <option value="">All categories</option>
-              <option value="sre">SRE</option>
-              <option value="smoke_detector">Smoke Detector</option>
-              <option value="drift">Drift</option>
-              <option value="finops">FinOps</option>
-              <option value="cve">CVE</option>
-              <option value="posture">Security Posture</option>
-            </select>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Project</th>
-                <th>Service</th>
-                <th>Location / Resource</th>
-                <th>Category</th>
-                <th>Severity</th>
-                <th>Summary</th>
-              </tr>
-            </thead>
-            <tbody id="results-body"></tbody>
-          </table>
-        </div>
-      </article>
+        <!-- TAB 8: USERS & ESSENTIAL CONTACTS -->
+        <section id="tab-users" class="panel">
+          <article class="card">
+            <div class="section-head">
+              <h2>Per-Project Google Cloud Essential Contacts</h2>
+              <div class="filters">
+                <select id="contacts-project"></select>
+                <select id="contacts-category">
+                  <option value="ALL">ALL</option>
+                  <option value="TECHNICAL">TECHNICAL</option>
+                  <option value="TECHNICAL_INCIDENTS">TECHNICAL_INCIDENTS</option>
+                  <option value="BILLING">BILLING</option>
+                  <option value="SECURITY">SECURITY</option>
+                </select>
+                <label class="inline-check">
+                  <input id="contacts-include-invalid" type="checkbox"> Include invalid
+                </label>
+                <button id="contacts-refresh-btn" type="button" class="btn">Refresh</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Email</th>
+                    <th>Categories</th>
+                    <th>Validation</th>
+                    <th>Source</th>
+                    <th>Resource</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="contacts-body"></tbody>
+              </table>
+            </div>
+            <form id="contact-override-form" class="inline-form" data-requires="admin">
+              <input id="override-email" type="email" placeholder="extra-contact@example.com" required>
+              <input id="override-categories" type="text" placeholder="TECHNICAL,BILLING" required>
+              <button type="submit" class="btn btn-primary">Add Project Override</button>
+            </form>
+          </article>
 
-      <article class="card">
-        <h2>Audit Log (Day2Audit)</h2>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Timestamp (UTC)</th>
-                <th>Actor / Agent</th>
-                <th>Operation</th>
-                <th>Level</th>
-                <th>Allowed</th>
-                <th>Summary</th>
-              </tr>
-            </thead>
-            <tbody id="audit-body"></tbody>
-          </table>
-        </div>
-      </article>
-    </section>
-
-    <section id="tab-remediations" class="panel">
-      <article class="card">
-        <div class="section-head">
-          <h2>Manual Remediation Queue</h2>
-          <div class="filters">
-            <select id="rem-filter-service">
-              <option value="">All services</option>
-              <option value="gke">GKE</option>
-              <option value="cloud_run">Cloud Run</option>
-              <option value="cloud_sql">Cloud SQL</option>
-              <option value="gce">GCE</option>
-              <option value="dataproc">Dataproc</option>
-              <option value="vertex_ai">Vertex AI</option>
-            </select>
-            <select id="rem-filter-status">
-              <option value="">All statuses</option>
-              <option value="pending_review">Pending Review</option>
-              <option value="approved">Approved</option>
-              <option value="dry_run_preview">Dry Run Preview</option>
-              <option value="executed">Executed</option>
-              <option value="rejected">Rejected</option>
-            </select>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Project / Service / Resource</th>
-                <th>Tier</th>
-                <th>Confidence</th>
-                <th>Status</th>
-                <th>Summary &amp; Recommendation</th>
-                <th>Manual Controls</th>
-              </tr>
-            </thead>
-            <tbody id="remediations-body"></tbody>
-          </table>
-        </div>
-      </article>
-    </section>
-
-    <section id="tab-users" class="panel">
-      <article class="card">
-        <div class="section-head">
-          <h2>Per-Project Google Cloud Essential Contacts</h2>
-          <div class="filters">
-            <select id="contacts-project"></select>
-            <select id="contacts-category">
-              <option value="ALL">ALL</option>
-              <option value="TECHNICAL">TECHNICAL</option>
-              <option value="TECHNICAL_INCIDENTS">TECHNICAL_INCIDENTS</option>
-              <option value="BILLING">BILLING</option>
-              <option value="SECURITY">SECURITY</option>
-            </select>
-            <label class="inline-check">
-              <input id="contacts-include-invalid" type="checkbox"> Include invalid
-            </label>
-            <button id="contacts-refresh-btn" type="button" class="btn">Refresh</button>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Email</th>
-                <th>Categories</th>
-                <th>Validation</th>
-                <th>Source</th>
-                <th>Resource</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody id="contacts-body"></tbody>
-          </table>
-        </div>
-        <form id="contact-override-form" class="inline-form" data-requires="admin">
-          <input id="override-email" type="email" placeholder="extra-contact@example.com" required>
-          <input id="override-categories" type="text" placeholder="TECHNICAL,BILLING" required>
-          <button type="submit" class="btn btn-primary">Add Project Override</button>
-        </form>
-      </article>
-
-      <article class="card" id="users-admin-card">
-        <h2>Managed Console Users (Admin)</h2>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Email</th>
-                <th>Name</th>
-                <th>Role</th>
-                <th>Assigned Projects</th>
-                <th>Active</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody id="users-body"></tbody>
-          </table>
-        </div>
-        <form id="user-create-form" class="inline-form" data-requires="admin">
-          <input id="new-user-email" type="email" placeholder="engineer@example.com" required>
-          <input id="new-user-name" type="text" placeholder="Display name" required>
-          <select id="new-user-role">
-            <option value="viewer">viewer</option>
-            <option value="operator">operator</option>
-            <option value="admin">admin</option>
-          </select>
-          <input id="new-user-projects" type="text" placeholder="project-a,project-b (blank = all)">
-          <button type="submit" class="btn btn-primary">Add User</button>
-        </form>
-      </article>
-    </section>
-  </main>
+          <article class="card" id="users-admin-card">
+            <h2>Managed Console Users (Admin)</h2>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Email</th>
+                    <th>Name</th>
+                    <th>Role</th>
+                    <th>Assigned Projects</th>
+                    <th>Active</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="users-body"></tbody>
+              </table>
+            </div>
+            <form id="user-create-form" class="inline-form" data-requires="admin">
+              <input id="new-user-email" type="email" placeholder="engineer@example.com" required>
+              <input id="new-user-name" type="text" placeholder="Display name" required>
+              <select id="new-user-role">
+                <option value="viewer">viewer</option>
+                <option value="operator">operator</option>
+                <option value="admin">admin</option>
+              </select>
+              <input id="new-user-projects" type="text" placeholder="project-a,project-b (required for viewer/operator)">
+              <button type="submit" class="btn btn-primary">Add User</button>
+            </form>
+          </article>
+        </section>
+      </main>
+    </div>
+  </div>
 
   <script src="/static/app.js"></script>
 </body>

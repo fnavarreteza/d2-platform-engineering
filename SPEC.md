@@ -1,6 +1,6 @@
 # Technical Specification: Multi-Service GCP Day-2 Agentic Engineering Platform (Gemini + Google ADK)
 
-- **Version:** 0.7.3
+- **Version:** 0.8.0
 - **Status:** Draft — Sanitized Reference Blueprint
 - **Target Scope:** Existing **GKE**, **Cloud Run**, **Cloud SQL**, **GCE**, **Dataproc**, and **Vertex AI** workloads across a single GCP project (`single_project`), multiple explicit projects (`multi_project`, selectable via organization project checkboxes in the UI), a GCP folder (`folder`), or an entire GCP organization (`organization`) — with **no GKE cluster required at deploy time** and **zero default GCP service accounts** (dedicated `day2-adk-builder`, `day2-adk-observer`, and `day2-adk-invoker` SAs)
 - **Core Stack:** Python 3.12, Gemini (`gemini-2.5-flash`, `gemini-2.5-pro`), Google Agent Development Kit (ADK), Google Cloud Asset Inventory v1 (`google-cloud-asset>=4.5.0`), Google Cloud Essential Contacts v1 (`google-cloud-essential-contacts>=1.15.0`), Security Command Center v1 (`google-cloud-securitycenter>=1.48.0`), Artifact Analysis (`google-cloud-containeranalysis>=2.23.0`), Cloud Monitoring v3 (`google-cloud-monitoring>=2.32.0`), FastAPI, vanilla HTML/CSS/JS management console, Open Policy Agent (OPA / Rego), Terraform, Google Cloud Run v2, Pub/Sub, Cloud Scheduler
@@ -29,7 +29,7 @@ This platform overlays a **non-invasive, brownfield-first agentic control plane*
 
 ## 2. Scope: Implemented vs. Production Roadmap
 
-| Capability | Current Implementation (`v0.7.3`) | Target Production State |
+| Capability | Current Implementation (`v0.8.0`) | Target Production State |
 | :--- | :--- | :--- |
 | Multi-agent ADK orchestration | Implemented (`agents.py`) with `LlmAgent`, `SequentialAgent`, `ParallelAgent`, `LoopAgent` | Persistent session/memory backend (e.g., Vertex AI Agent Engine) |
 | Three canonical operating modes | Implemented (`dry_run`, `notification_only`, `automatic`) with request-scoped `ContextVar` overrides | Same, backed by persisted configuration across Cloud Run instances |
@@ -356,6 +356,7 @@ Official `google.cloud.essentialcontacts.v1.NotificationCategory` values support
 - **`v0.7.1` (Public UI + External LB + Google Auth):** Exposed the web console publicly through a Global External HTTPS Application Load Balancer (`EXTERNAL_MANAGED`) + Serverless NEG + Google Cloud Identity-Aware Proxy (`iap` block with optional `iap_oauth2_client_id`/`iap_oauth2_client_secret` for `hashicorp/google ~> 5.30`), locked Cloud Run ingress to `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER`, added `auth.py` cryptographic IAP JWT & Google OIDC verification (`--auth_mode=iap_strict`), `--bootstrap_admin_email`, `--auto_provision_iap_viewer`, `GET /v1/auth/session`, `POST /v1/day2/pubsub`, and UI Google account session / switch-account UX.
 - **`v0.7.2` (Security Hardening):** Enforced fail-closed RBAC for non-admins with empty `assigned_projects`, scoped `GET /v1/audit` per user/project, disabled default `@example.com` seeding and unauthenticated OpenAPI/Swagger endpoints in `iap_strict`, added strict HTTP security headers (CSP, `X-Frame-Options`, HSTS, `Cache-Control: no-store`), switched `pipelines/Dockerfile` to a non-root `app` user, enforced TLS 1.2+ `MODERN` SSL policy and backend access logging on the External LB, and tightened OIDC/IAP/email/log-injection validation.
 - **`v0.7.3` (Cloud Build Staging & Console Resilience):** Added a dedicated regional GCS Cloud Build staging bucket (`google_storage_bucket.day2_build_staging`) with scoped `roles/storage.objectAdmin` for `day2-adk-builder`, handled live GCP Essential Contacts API errors gracefully in `contacts.py`, defaulted all console project pickers to `default_project_id`, and switched `refreshAll()` to `Promise.allSettled()` so individual panel errors never break console login.
+- **`v0.8.0` (Dark Platform Engineering Cockpit UI & Redeploy Guide):** Redesigned the zero-CDN console into a dark Platform Engineering Cockpit with a left vertical icon navigation rail, DORA-style metric tiles, 6-service health strip, pure-SVG honeycomb health heatmaps, dual pure-SVG vulnerability/posture donut charts, compact pipeline executions table, and added `REDEPLOY_GUIDE.md`.
 
 ### Remaining Production Hardening Backlog
 

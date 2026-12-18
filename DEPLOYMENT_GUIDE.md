@@ -1,4 +1,4 @@
-# Deployment Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.7.3`)
+# Deployment Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.8.0`)
 
 **Audience:** Platform Engineering, SRE, DevSecOps, Cloud Architecture  
 **Supported Scopes:** `single_project`, `multi_project` (selectable via organization project checkboxes in the UI), `folder`, or entire GCP `organization`  
@@ -99,7 +99,7 @@ git config user.name "<Your Name>"
 git config user.email "<you@example.com>"
 git add .
 git ls-files pipelines/Dockerfile   # Must print: pipelines/Dockerfile
-git commit -m "Initial GCP Day-2 platform v0.7.3"
+git commit -m "Initial GCP Day-2 platform v0.8.0"
 git remote add origin https://github.com/<org-or-user>/<repo-name>.git
 git push -u origin main
 ```
@@ -112,7 +112,7 @@ git checkout -b feat/gke-day2-platform
 tar -xzf /path/to/gke-day2-platform.tar.gz --strip-components=1
 git ls-files --others --cached pipelines/Dockerfile
 git add .
-git commit -m "Add GCP Day-2 platform v0.7.3"
+git commit -m "Add GCP Day-2 platform v0.8.0"
 git push -u origin feat/gke-day2-platform
 ```
 
@@ -128,7 +128,7 @@ Keep this same shell session open so `PROJECT_ID`, `REGION`, `REPO_NAME`, and `I
 export PROJECT_ID="<your-gcp-project-id>"
 export REGION="us-central1"                  # Example: us-central1 or europe-west1
 export REPO_NAME="gke-day2-platform"
-export IMAGE_TAG="v0.7.3"
+export IMAGE_TAG="v0.8.0"
 export IMAGE_URI="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/adk-runtime:${IMAGE_TAG}"
 
 gcloud auth login
@@ -401,7 +401,7 @@ gcloud resource-manager folders add-iam-policy-binding "<FOLDER_ID>" \
 After Step 7 completes, use `pipelines/cloudbuild-deploy.yaml` whenever you want Cloud Build to validate Rego, rebuild/push a new tag, and roll a new Cloud Run revision without replacing Terraform-managed env vars (`ADMIN_REPORT_TOPIC`):
 
 ```bash
-export IMAGE_TAG="v0.7.4"
+export IMAGE_TAG="v0.8.1"
 export BUILDER_SA_RESOURCE="$(terraform -chdir=terraform output -raw builder_service_account_resource)"
 export BUILD_STAGING_BUCKET="$(terraform -chdir=terraform output -raw build_staging_bucket)"
 
@@ -515,7 +515,7 @@ Mirror `autonomy_level = "L0"` and `execution_mode = "dry_run"` in `terraform/te
 | `INVALID_ARGUMENT: if 'build.service_account' is specified...` | Custom Cloud Build SA requires explicit logging config. | Ensure `options: { logging: CLOUD_LOGGING_ONLY }` is present (included in all `pipelines/cloudbuild-*.yaml` files). |
 | `Error 409: Resource '...gke-day2-platform' already exists` | Artifact Registry repo was created manually before Terraform. | Run `terraform -chdir=terraform import google_artifact_registry_repository.day2_repo "projects/${PROJECT_ID}/locations/${REGION}/repositories/${REPO_NAME}"`. |
 | `Error 409: Resource '...gke-day2-adk-runtime' already exists` | `cloudbuild-deploy.yaml` created Cloud Run before `terraform apply`. | Run `terraform -chdir=terraform import google_cloud_run_v2_service.day2_runtime "projects/${PROJECT_ID}/locations/${REGION}/services/gke-day2-adk-runtime"`. For fresh projects, use `cloudbuild-build.yaml` first. |
-| `Image '...adk-runtime:v0.7.3' not found` during `terraform apply` | Full `terraform apply` ran before Step 6 pushed the image, or `_IMAGE_TAG` / `_REGION` differs from `terraform.tfvars`. | Run Step 6 and confirm `container_image` in `terraform/terraform.tfvars` matches the output of `gcloud artifacts docker tags list`. |
+| `Image '...adk-runtime:v0.8.0' not found` during `terraform apply` | Full `terraform apply` ran before Step 6 pushed the image, or `_IMAGE_TAG` / `_REGION` differs from `terraform.tfvars`. | Run Step 6 and confirm `container_image` in `terraform/terraform.tfvars` matches the output of `gcloud artifacts docker tags list`. |
 | `Error 400` / token creator error on `google_pubsub_subscription.day2_push` | Pub/Sub service agent missing or lacks `roles/iam.serviceAccountTokenCreator` on `day2-adk-invoker`. | Run the `gcloud beta services identity create` command in Step 2 and the `add-iam-policy-binding` command in Step 5, then re-run `terraform apply`. |
 | `toomanyrequests` pulling `openpolicyagent/opa:latest-static` | Docker Hub anonymous pull rate limit on shared Cloud Build worker IPs. | Mirror the OPA image into Artifact Registry (or configure an Artifact Registry remote repository proxy) and update Step 1's `name:` field. |
 | `ValueError: Missing key inputs argument` from `google-genai` | `GOOGLE_GENAI_USE_VERTEXAI=true` is missing on Cloud Run. | Redeploy via updated `terraform/main.tf` or `pipelines/cloudbuild-deploy.yaml` (both set `GOOGLE_GENAI_USE_VERTEXAI=true`). |
