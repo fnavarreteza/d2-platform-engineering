@@ -134,6 +134,29 @@ resource "google_service_account_iam_member" "builder_act_as_observer" {
   member             = "serviceAccount:${google_service_account.day2_builder.email}"
 }
 
+resource "google_storage_bucket" "day2_build_staging" {
+  name                        = "${var.project_id}-day2-build-staging"
+  location                    = var.region
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+  force_destroy               = true
+
+  lifecycle_rule {
+    action {
+      type = "Delete"
+    }
+    condition {
+      age = 7
+    }
+  }
+}
+
+resource "google_storage_bucket_iam_member" "builder_staging_access" {
+  bucket = google_storage_bucket.day2_build_staging.name
+  role   = "roles/storage.objectAdmin"
+  member = "serviceAccount:${google_service_account.day2_builder.email}"
+}
+
 # 3. Pub/Sub topics for Day-2 triggers and per-project Essential Contacts reports
 resource "google_pubsub_topic" "day2_events" {
   name = "gke-day2-events"

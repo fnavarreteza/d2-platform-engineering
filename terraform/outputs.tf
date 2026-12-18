@@ -48,6 +48,11 @@ output "builder_service_account_resource" {
   value       = google_service_account.day2_builder.name
 }
 
+output "build_staging_bucket" {
+  description = "Dedicated regional GCS staging bucket for Cloud Build source archives (--gcs-source-staging-dir)."
+  value       = google_storage_bucket.day2_build_staging.name
+}
+
 output "events_topic" {
   description = "Pub/Sub topic receiving GKE SLO, FinOps, and CVE triggers."
   value       = google_pubsub_topic.day2_events.id

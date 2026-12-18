@@ -295,10 +295,14 @@ terraform -chdir=terraform apply \
   -target=google_service_account.day2_builder \
   -target=google_project_iam_member.builder_roles \
   -target=google_service_account_iam_member.builder_act_as_observer \
+  -target=google_storage_bucket.day2_build_staging \
+  -target=google_storage_bucket_iam_member.builder_staging_access \
   -target=google_service_account.day2_invoker
 
 export BUILDER_SA_RESOURCE="$(terraform -chdir=terraform output -raw builder_service_account_resource)"
+export BUILD_STAGING_BUCKET="$(terraform -chdir=terraform output -raw build_staging_bucket)"
 echo "Dedicated Cloud Build SA: ${BUILDER_SA_RESOURCE}"
+echo "Cloud Build Staging Bucket: gs://${BUILD_STAGING_BUCKET}/source"
 ```
 
 > **Propagation:** Wait ~60 seconds after creating `day2-adk-builder` on a brand-new project before submitting the first build in Step 6 so IAM bindings finish propagating.
@@ -349,6 +353,7 @@ gcloud builds submit . \
   --project="${PROJECT_ID}" \
   --region="${REGION}" \
   --service-account="${BUILDER_SA_RESOURCE}" \
+  --gcs-source-staging-dir="gs://${BUILD_STAGING_BUCKET}/source" \
   --config=pipelines/cloudbuild-build.yaml \
   --substitutions="_REGION=${REGION},_REPO=${REPO_NAME},_IMAGE_TAG=${IMAGE_TAG}"
 ```
@@ -398,11 +403,13 @@ After Step 7 completes, use `pipelines/cloudbuild-deploy.yaml` whenever you want
 ```bash
 export IMAGE_TAG="v0.7.3"
 export BUILDER_SA_RESOURCE="$(terraform -chdir=terraform output -raw builder_service_account_resource)"
+export BUILD_STAGING_BUCKET="$(terraform -chdir=terraform output -raw build_staging_bucket)"
 
 gcloud builds submit . \
   --project="${PROJECT_ID}" \
   --region="${REGION}" \
   --service-account="${BUILDER_SA_RESOURCE}" \
+  --gcs-source-staging-dir="gs://${BUILD_STAGING_BUCKET}/source" \
   --config=pipelines/cloudbuild-deploy.yaml \
   --substitutions="^##^_REGION=${REGION}##_REPO=${REPO_NAME}##_IMAGE_TAG=${IMAGE_TAG}##_SCOPE_TYPE=single_project##_TARGET_PROJECT_IDS=${PROJECT_ID}##_FOLDER_ID=##_ORGANIZATION_ID=##_RESOURCE_TYPES=gke,cloud_run,cloud_sql,gce,dataproc,vertex_ai##_AUTONOMY_LEVEL=L0##_EXECUTION_MODE=dry_run##_CLUSTER_MODE=memory##_INVENTORY_MODE=memory##_CONTACTS_MODE=gcp##_SECURITY_MODE=memory##_TELEMETRY_MODE=memory##_INGRESS=internal-and-cloud-load-balancing##_AUTH_MODE=iap_strict##_PUBLIC_LB_ENABLED=true##_BOOTSTRAP_ADMIN_EMAIL=<you@example.com>"
 ```
@@ -504,6 +511,7 @@ Mirror `autonomy_level = "L0"` and `execution_mode = "dry_run"` in `terraform/te
 | `lstat /workspace/pipelines/Dockerfile: no such file or directory` | Drive folder ZIP renamed `Dockerfile` to `Dockerfile.txt`, `gcloud builds submit` ran from the wrong directory, or the file was not committed/uploaded. | Re-run Step 0 (`ls -la pipelines/`; rename `Dockerfile.txt` → `Dockerfile` or extract `gke-day2-platform.tar.gz`) and verify with `gcloud meta list-files-for-upload \| grep Dockerfile`. Always run `gcloud builds submit` from the repo root. |
 | `name unknown: Repository "gke-day2-platform" not found` | Artifact Registry repo was not created yet, or exists in a different project/region than `_REGION`. | Check `gcloud config get-value project` and `gcloud artifacts repositories list`. Run Step 5 (targeted Terraform) or match `_REGION` to the existing repository's region. |
 | `PERMISSION_DENIED` (`iam.serviceAccounts.actAs`) submitting a build or pushing images | Either `--service-account="${BUILDER_SA_RESOURCE}"` was omitted (falling back to a disabled/restricted default SA), the deployer lacks `roles/iam.serviceAccountUser` on `day2-adk-builder`, or Step 5 IAM bindings are still propagating. | Ensure Step 5 ran cleanly, confirm `${BUILDER_SA_RESOURCE}` equals `projects/${PROJECT_ID}/serviceAccounts/day2-adk-builder@${PROJECT_ID}.iam.gserviceaccount.com`, grant your deployer `roles/iam.serviceAccountUser` on `day2-adk-builder`, wait ~60s, and retry with `--service-account="${BUILDER_SA_RESOURCE}"`. |
+| `INVALID_ARGUMENT: could not resolve source ... does not have storage.objects.get access` | `day2-adk-builder` cannot read the uploaded source tarball from the default Cloud Build bucket (`*_cloudbuild`) due to legacy bucket ACLs, IAM propagation, or missing bucket binding. | Apply Step 5 (`google_storage_bucket.day2_build_staging` + `google_storage_bucket_iam_member.builder_staging_access`), wait ~60s for IAM propagation, and pass `--gcs-source-staging-dir="gs://${BUILD_STAGING_BUCKET}/source"` to `gcloud builds submit`. |
 | `INVALID_ARGUMENT: if 'build.service_account' is specified...` | Custom Cloud Build SA requires explicit logging config. | Ensure `options: { logging: CLOUD_LOGGING_ONLY }` is present (included in all `pipelines/cloudbuild-*.yaml` files). |
 | `Error 409: Resource '...gke-day2-platform' already exists` | Artifact Registry repo was created manually before Terraform. | Run `terraform -chdir=terraform import google_artifact_registry_repository.day2_repo "projects/${PROJECT_ID}/locations/${REGION}/repositories/${REPO_NAME}"`. |
 | `Error 409: Resource '...gke-day2-adk-runtime' already exists` | `cloudbuild-deploy.yaml` created Cloud Run before `terraform apply`. | Run `terraform -chdir=terraform import google_cloud_run_v2_service.day2_runtime "projects/${PROJECT_ID}/locations/${REGION}/services/gke-day2-adk-runtime"`. For fresh projects, use `cloudbuild-build.yaml` first. |
