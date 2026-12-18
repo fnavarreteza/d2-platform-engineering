@@ -323,6 +323,14 @@ class UserRole(str, enum.Enum):
   ADMIN = 'admin'
 
 
+class AuthMode(str, enum.Enum):
+  """Authentication verification mode for HTTP callers."""
+
+  IAP_STRICT = 'iap_strict'
+  IAP_HEADER = 'iap_header'
+  DEV = 'dev'
+
+
 class ProcessStatus(str, enum.Enum):
   """Lifecycle status of a Day-2 audit or remediation process run."""
 
@@ -542,6 +550,19 @@ class PlatformSettings:
   inventory_mode: str
   security_mode: str
   telemetry_mode: str = 'memory'
+  auth_mode: str = 'iap_header'
+  public_lb_enabled: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
+class AuthenticatedIdentity:
+  """Verified caller identity extracted from IAP JWT, Google OIDC, or dev mode."""
+
+  email: str
+  auth_method: str
+  subject: str = ''
+  issuer: str = ''
+  audience: str = ''
 
 
 @dataclasses.dataclass(frozen=True)

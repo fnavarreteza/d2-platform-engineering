@@ -283,3 +283,11 @@ th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; color: 
   font-size: 12px;
   word-break: break-all;
 }
+
+.auth-gate {
+  border-left: 4px solid var(--primary);
+}
+
+.topbar-meta a.btn {
+  text-decoration: none;
+}

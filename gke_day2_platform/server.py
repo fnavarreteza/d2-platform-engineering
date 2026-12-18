@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import Sequence
 import dataclasses
 import json
@@ -21,6 +22,7 @@ import pydantic
 import uvicorn
 
 from gke_day2_platform import agents as day2_agents
+from gke_day2_platform import auth
 from gke_day2_platform import cloud_resources
 from gke_day2_platform import contacts
 from gke_day2_platform import gke_tools
@@ -122,6 +124,56 @@ _DEV_USER_EMAIL = flags.DEFINE_string(
     'dev_user_email',
     default='',
     help='Local dev fallback email when IAP identity header is absent.',
+)
+_AUTH_MODE = flags.DEFINE_enum(
+    'auth_mode',
+    default='iap_header',
+    enum_values=['iap_strict', 'iap_header', 'dev'],
+    help=(
+        'HTTP authentication mode: iap_strict (verified Google IAP JWT / '
+        'OIDC Bearer only), iap_header (IAP JWT when present or trusted IAP '
+        'email header), or dev (local fallback).'
+    ),
+)
+_IAP_EXPECTED_AUDIENCE = flags.DEFINE_string(
+    'iap_expected_audience',
+    default=os.environ.get('IAP_EXPECTED_AUDIENCE', ''),
+    help='Expected IAP JWT aud claim (/projects/<num>/global/backendServices/<id>).',
+)
+_IAP_PROJECT_NUMBER = flags.DEFINE_string(
+    'iap_project_number',
+    default=os.environ.get('IAP_PROJECT_NUMBER', ''),
+    help='GCP project number used to validate IAP JWT backendServices audience.',
+)
+_OIDC_EXPECTED_AUDIENCE = flags.DEFINE_string(
+    'oidc_expected_audience',
+    default=os.environ.get('OIDC_EXPECTED_AUDIENCE', ''),
+    help='Expected Google OIDC audience for service-to-service Bearer calls.',
+)
+_ALLOWED_OIDC_EMAILS = flags.DEFINE_string(
+    'allowed_oidc_emails',
+    default=os.environ.get('ALLOWED_OIDC_EMAILS', ''),
+    help='Comma-separated service account emails allowed for OIDC Bearer auth.',
+)
+_BOOTSTRAP_ADMIN_EMAIL = flags.DEFINE_string(
+    'bootstrap_admin_email',
+    default=os.environ.get('BOOTSTRAP_ADMIN_EMAIL', ''),
+    help='Comma-separated Google account email(s) seeded as console admin.',
+)
+_INVOKER_SA_EMAIL = flags.DEFINE_string(
+    'invoker_sa_email',
+    default=os.environ.get('INVOKER_SA_EMAIL', ''),
+    help='Service account email seeded as operator for Scheduler/PubSub OIDC.',
+)
+_AUTO_PROVISION_IAP_VIEWER = flags.DEFINE_boolean(
+    'auto_provision_iap_viewer',
+    default=False,
+    help='Auto-provision verified IAP Google accounts as console viewers.',
+)
+_PUBLIC_LB_ENABLED = flags.DEFINE_boolean(
+    'public_lb_enabled',
+    default=False,
+    help='Indicates the service is fronted by an External LB + IAP.',
 )
 _PROMPT = flags.DEFINE_string(
     'prompt',
@@ -409,11 +461,50 @@ def _sync_toolset_reports(
       state.save_report(report)
 
 
-def _extract_actor_email(request: fastapi.Request, dev_user_email: str) -> str:
-  raw = request.headers.get('X-Goog-Authenticated-User-Email', '').strip()
-  if raw:
-    return raw.split(':', 1)[-1].strip().lower()
-  return dev_user_email.strip().lower()
+def _seed_bootstrap_users(
+    state: store.PlatformStateStore,
+    *,
+    bootstrap_admin_emails: Sequence[str],
+    invoker_sa_email: str,
+    assigned_projects: tuple[str, ...],
+) -> None:
+  """Seeds initial Google Cloud admin users and invoker SA into the store."""
+  for email in bootstrap_admin_emails:
+    normalized = email.strip().lower()
+    if not normalized:
+      continue
+    existing = state.find_user_by_email(normalized)
+    if existing is None:
+      state.save_user(
+          models.ConsoleUser(
+              user_id=store.new_id('usr'),
+              email=normalized,
+              display_name=normalized.split('@', 1)[0],
+              role=models.UserRole.ADMIN,
+              assigned_projects=assigned_projects,
+              active=True,
+          )
+      )
+    elif existing.role != models.UserRole.ADMIN or not existing.active:
+      state.save_user(
+          dataclasses.replace(
+              existing,
+              role=models.UserRole.ADMIN,
+              active=True,
+          )
+      )
+  invoker = invoker_sa_email.strip().lower()
+  if invoker and state.find_user_by_email(invoker) is None:
+    state.save_user(
+        models.ConsoleUser(
+            user_id=store.new_id('usr'),
+            email=invoker,
+            display_name='GCP Scheduler/PubSub Invoker',
+            role=models.UserRole.OPERATOR,
+            assigned_projects=assigned_projects,
+            active=True,
+        )
+    )
 
 
 def _check_project_access(user: models.ConsoleUser, project_id: str) -> None:
@@ -1006,6 +1097,16 @@ def build_fastapi_app(
         models.ALL_RESOURCE_TYPES
     ),
     dev_user_email: str = '',
+    auth_mode: models.AuthMode | str = models.AuthMode.IAP_HEADER,
+    iap_expected_audience: str = '',
+    iap_project_number: str = '',
+    oidc_expected_audience: str = '',
+    allowed_oidc_emails: Sequence[str] = (),
+    bootstrap_admin_emails: Sequence[str] = (),
+    invoker_sa_email: str = '',
+    auto_provision_iap_viewer: bool = False,
+    public_lb_enabled: bool = False,
+    auth_verifier: auth.GoogleAuthVerifier | None = None,
     state_store: store.PlatformStateStore | None = None,
     contacts_resolver: contacts.EssentialContactsResolver | None = None,
     resource_data_source: (
@@ -1018,6 +1119,11 @@ def build_fastapi_app(
     ) = None,
 ) -> fastapi.FastAPI:
   """Constructs the FastAPI service and Day-2 management web interface."""
+  resolved_auth_mode = (
+      auth_mode
+      if isinstance(auth_mode, models.AuthMode)
+      else models.AuthMode(auth_mode)
+  )
   initial_projects = target_project_ids or (default_project_id,)
   initial_folder = cloud_resources.normalize_folder_id(folder_id) or (
       models.DEFAULT_FOLDER_ID if inventory_mode == 'memory' else ''
@@ -1053,22 +1159,80 @@ def build_fastapi_app(
       metric_series_provider=metric_series_provider,
   )
   state: store.PlatformStateStore = state_store or store.InMemoryStateStore()
+  _seed_bootstrap_users(
+      state,
+      bootstrap_admin_emails=bootstrap_admin_emails,
+      invoker_sa_email=invoker_sa_email,
+      assigned_projects=initial_projects,
+  )
+  combined_oidc_emails = tuple(
+      dict.fromkeys(
+          e.strip().lower()
+          for e in (*allowed_oidc_emails, invoker_sa_email)
+          if e and e.strip()
+      )
+  )
+  verifier = auth_verifier or auth.GoogleAuthVerifier(
+      auth_mode=resolved_auth_mode,
+      iap_expected_audience=iap_expected_audience,
+      iap_project_number=iap_project_number,
+      oidc_expected_audience=oidc_expected_audience,
+      allowed_oidc_emails=combined_oidc_emails,
+      dev_user_email=dev_user_email,
+  )
   api = fastapi.FastAPI(title='GCP Day-2 Agentic Platform')
+
+  def _authenticate_request(
+      request: fastapi.Request,
+  ) -> models.AuthenticatedIdentity:
+    try:
+      identity = verifier.authenticate_headers(request.headers)
+    except auth.AuthError as exc:
+      raise fastapi.HTTPException(
+          status_code=401,
+          detail=str(exc),
+      ) from exc
+    if identity is None:
+      raise fastapi.HTTPException(
+          status_code=401,
+          detail=(
+              'Authentication required via Google Cloud IAP or Google OIDC.'
+              if resolved_auth_mode == models.AuthMode.IAP_STRICT
+              else 'Authentication required via IAP identity header.'
+          ),
+      )
+    return identity
+
+  def _resolve_console_user(
+      identity: models.AuthenticatedIdentity,
+  ) -> models.ConsoleUser | None:
+    user = state.find_user_by_email(identity.email)
+    if (
+        user is None
+        and auto_provision_iap_viewer
+        and identity.auth_method == 'iap_jwt'
+    ):
+      user = state.save_user(
+          models.ConsoleUser(
+              user_id=store.new_id('usr'),
+              email=identity.email,
+              display_name=identity.email.split('@', 1)[0],
+              role=models.UserRole.VIEWER,
+              assigned_projects=scope_cfg.target_project_ids,
+              active=True,
+          )
+      )
+    return user
 
   def require_user(
       request: fastapi.Request, allowed_roles: frozenset[models.UserRole]
   ) -> models.ConsoleUser:
-    email = _extract_actor_email(request, dev_user_email)
-    if not email:
-      raise fastapi.HTTPException(
-          status_code=401,
-          detail='Authentication required via IAP identity header.',
-      )
-    user = state.find_user_by_email(email)
+    identity = _authenticate_request(request)
+    user = _resolve_console_user(identity)
     if user is None or not user.active:
       raise fastapi.HTTPException(
           status_code=403,
-          detail=f'User {email} is not authorized or is disabled.',
+          detail=f'User {identity.email} is not authorized or is disabled.',
       )
     if user.role not in allowed_roles:
       raise fastapi.HTTPException(
@@ -1094,6 +1258,8 @@ def build_fastapi_app(
             inventory_mode=inventory_mode,
             security_mode=security_mode,
             telemetry_mode=telemetry_mode,
+            auth_mode=resolved_auth_mode.value,
+            public_lb_enabled=public_lb_enabled,
         )
     )
 
@@ -1114,7 +1280,7 @@ def build_fastapi_app(
 
   # --- Health & Identity ---
   @api.get('/healthz')
-  def healthz() -> dict[str, str]:
+  def healthz() -> dict[str, object]:
     return {
         'status': 'ok',
         'autonomy_level': gate.configured_level.name,
@@ -1124,12 +1290,45 @@ def build_fastapi_app(
         'inventory_mode': inventory_mode,
         'security_mode': security_mode,
         'telemetry_mode': telemetry_mode,
+        'auth_mode': resolved_auth_mode.value,
+        'public_lb_enabled': public_lb_enabled,
+    }
+
+  @api.get('/v1/auth/session')
+  def get_auth_session(request: fastapi.Request) -> dict[str, object]:
+    identity = _authenticate_request(request)
+    user = _resolve_console_user(identity)
+    authorized = user is not None and user.active
+    return {
+        'authenticated': True,
+        'authorized': authorized,
+        'email': identity.email,
+        'auth_method': identity.auth_method,
+        'auth_mode': resolved_auth_mode.value,
+        'public_lb_enabled': public_lb_enabled,
+        'iap_logout_url': (
+            auth.IAP_LOGOUT_PATH if identity.auth_method == 'iap_jwt' else ''
+        ),
+        'user': store.serialize_dataclass(user) if authorized else None,
     }
 
   @api.get('/v1/me')
   def get_me(request: fastapi.Request) -> dict[str, object]:
-    user = require_user(request, _ALL_ROLES)
-    return store.serialize_dataclass(user)
+    identity = _authenticate_request(request)
+    user = _resolve_console_user(identity)
+    if user is None or not user.active:
+      raise fastapi.HTTPException(
+          status_code=403,
+          detail=f'User {identity.email} is not authorized or is disabled.',
+      )
+    payload = store.serialize_dataclass(user)
+    payload['auth_method'] = identity.auth_method
+    payload['auth_mode'] = resolved_auth_mode.value
+    payload['public_lb_enabled'] = public_lb_enabled
+    payload['iap_logout_url'] = (
+        auth.IAP_LOGOUT_PATH if identity.auth_method == 'iap_jwt' else ''
+    )
+    return payload
 
   # --- Setup / Operating Mode, Scope & Services ---
   @api.get('/v1/settings')
@@ -2084,6 +2283,47 @@ def build_fastapi_app(
         ),
     )
 
+  @api.post('/v1/day2/pubsub', response_model=Day2RunResponse)
+  async def trigger_day2_pubsub(request: fastapi.Request) -> Day2RunResponse:
+    actor = require_user(request, _OPERATOR_ROLES)
+    try:
+      envelope = await request.json()
+    except Exception as exc:
+      raise fastapi.HTTPException(
+          status_code=422, detail=f'Invalid JSON Pub/Sub envelope: {exc}'
+      ) from exc
+    if isinstance(envelope, dict) and 'message' in envelope:
+      msg = envelope.get('message') or {}
+      raw_data = str(msg.get('data') or '')
+      if not raw_data:
+        raise fastapi.HTTPException(
+            status_code=422, detail='Pub/Sub message.data is required.'
+        )
+      try:
+        decoded = base64.b64decode(raw_data).decode('utf-8')
+        payload_dict = json.loads(decoded)
+      except Exception as exc:
+        raise fastapi.HTTPException(
+            status_code=422, detail=f'Invalid base64 Pub/Sub payload: {exc}'
+        ) from exc
+    elif isinstance(envelope, dict):
+      payload_dict = envelope
+    else:
+      raise fastapi.HTTPException(
+          status_code=422, detail='Unsupported Pub/Sub payload shape.'
+      )
+    try:
+      req = Day2RunRequest(**payload_dict)
+    except pydantic.ValidationError as exc:
+      raise fastapi.HTTPException(status_code=422, detail=exc.errors()) from exc
+    gate.record_audit(
+        agent_name=actor.email,
+        tool_name='pubsub:push',
+        allowed=True,
+        summary=f'session_id={req.session_id}',
+    )
+    return await trigger_day2(req, request)
+
   return api
 
 
@@ -2120,6 +2360,17 @@ def main(argv: Sequence[str]) -> None:
         organization_id=_ORGANIZATION_ID.value,
         enabled_resource_types=enabled_resources,
         dev_user_email=_DEV_USER_EMAIL.value,
+        auth_mode=models.AuthMode(_AUTH_MODE.value),
+        iap_expected_audience=_IAP_EXPECTED_AUDIENCE.value,
+        iap_project_number=_IAP_PROJECT_NUMBER.value,
+        oidc_expected_audience=_OIDC_EXPECTED_AUDIENCE.value,
+        allowed_oidc_emails=auth.parse_email_csv(_ALLOWED_OIDC_EMAILS.value),
+        bootstrap_admin_emails=auth.parse_email_csv(
+            _BOOTSTRAP_ADMIN_EMAIL.value
+        ),
+        invoker_sa_email=_INVOKER_SA_EMAIL.value,
+        auto_provision_iap_viewer=_AUTO_PROVISION_IAP_VIEWER.value,
+        public_lb_enabled=_PUBLIC_LB_ENABLED.value,
     )
     uvicorn.run(api, host='0.0.0.0', port=_PORT.value)
     return

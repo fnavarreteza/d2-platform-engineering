@@ -132,3 +132,50 @@ variable "container_image" {
   description = "Artifact Registry image URI for the ADK Day-2 runtime."
   type        = string
 }
+
+variable "enable_public_lb" {
+  description = "Expose the web console publicly via a Global External Application Load Balancer + HTTPS + IAP while locking Cloud Run ingress to INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER."
+  type        = bool
+  default     = true
+}
+
+variable "ui_domain" {
+  description = "Custom DNS domain for the External HTTPS Load Balancer Google-managed SSL certificate (e.g., day2.example.com). When empty, defaults to <LB_IP>.nip.io."
+  type        = string
+  default     = ""
+}
+
+variable "ssl_certificate_id" {
+  description = "Optional self-link/ID of a pre-existing SSL certificate resource to attach to the External HTTPS Load Balancer instead of creating a managed certificate."
+  type        = string
+  default     = ""
+}
+
+variable "iap_allowed_members" {
+  description = "Google Cloud IAM principals allowed through IAP (roles/iap.httpsResourceAccessor), e.g., [\"user:alice@example.com\", \"group:sre@example.com\", \"domain:example.com\"]."
+  type        = list(string)
+  default     = []
+}
+
+variable "auth_mode" {
+  description = "HTTP auth mode passed to the runtime (empty auto-selects iap_strict when enable_public_lb is true, otherwise iap_header)."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = contains(["", "iap_strict", "iap_header", "dev"], var.auth_mode)
+    error_message = "auth_mode must be empty, iap_strict, iap_header, or dev."
+  }
+}
+
+variable "bootstrap_admin_email" {
+  description = "Comma-separated Google Cloud account email(s) seeded as console admins on startup."
+  type        = string
+  default     = ""
+}
+
+variable "auto_provision_iap_viewer" {
+  description = "When true, IAP-authenticated Google accounts not yet in the console user directory are auto-provisioned as viewers."
+  type        = bool
+  default     = false
+}

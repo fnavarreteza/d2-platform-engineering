@@ -17,6 +17,11 @@ substitutions:
   _CONTACTS_MODE: gcp
   _SECURITY_MODE: memory
   _TELEMETRY_MODE: memory
+  _INGRESS: internal-and-cloud-load-balancing
+  _AUTH_MODE: iap_strict
+  _PUBLIC_LB_ENABLED: "true"
+  _BOOTSTRAP_ADMIN_EMAIL: ""
+  _AUTO_PROVISION_IAP_VIEWER: "false"
   _IMAGE_TAG: v0.7.0
 
 options:
@@ -59,10 +64,10 @@ steps:
       - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/adk-runtime:${_IMAGE_TAG}
       - --region=${_REGION}
       - --service-account=${_SERVICE_ACCOUNT}@${PROJECT_ID}.iam.gserviceaccount.com
-      - --ingress=internal
+      - --ingress=${_INGRESS}
       - --no-allow-unauthenticated
       - --update-env-vars=GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${_REGION}
-      - --args=^##^--mode=server##--autonomy_level=${_AUTONOMY_LEVEL}##--execution_mode=${_EXECUTION_MODE}##--scope_type=${_SCOPE_TYPE}##--target_project_ids=${_TARGET_PROJECT_IDS}##--folder_id=${_FOLDER_ID}##--organization_id=${_ORGANIZATION_ID}##--resource_types=${_RESOURCE_TYPES}##--cluster_mode=${_CLUSTER_MODE}##--inventory_mode=${_INVENTORY_MODE}##--contacts_mode=${_CONTACTS_MODE}##--security_mode=${_SECURITY_MODE}##--telemetry_mode=${_TELEMETRY_MODE}##--default_project_id=${PROJECT_ID}
+      - --args=^##^--mode=server##--autonomy_level=${_AUTONOMY_LEVEL}##--execution_mode=${_EXECUTION_MODE}##--scope_type=${_SCOPE_TYPE}##--target_project_ids=${_TARGET_PROJECT_IDS}##--folder_id=${_FOLDER_ID}##--organization_id=${_ORGANIZATION_ID}##--resource_types=${_RESOURCE_TYPES}##--cluster_mode=${_CLUSTER_MODE}##--inventory_mode=${_INVENTORY_MODE}##--contacts_mode=${_CONTACTS_MODE}##--security_mode=${_SECURITY_MODE}##--telemetry_mode=${_TELEMETRY_MODE}##--default_project_id=${PROJECT_ID}##--auth_mode=${_AUTH_MODE}##--bootstrap_admin_email=${_BOOTSTRAP_ADMIN_EMAIL}##--invoker_sa_email=day2-adk-invoker@${PROJECT_ID}.iam.gserviceaccount.com##--auto_provision_iap_viewer=${_AUTO_PROVISION_IAP_VIEWER}##--public_lb_enabled=${_PUBLIC_LB_ENABLED}
       - --quiet
 
 images:

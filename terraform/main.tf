@@ -14,7 +14,15 @@ provider "google" {
   region  = var.region
 }
 
+data "google_project" "current" {
+  project_id = var.project_id
+}
+
 locals {
+  runtime_service_name = "gke-day2-adk-runtime"
+  effective_auth_mode  = var.auth_mode != "" ? var.auth_mode : (var.enable_public_lb ? "iap_strict" : "iap_header")
+  effective_ui_domain  = var.enable_public_lb ? (var.ui_domain != "" ? var.ui_domain : "${google_compute_global_address.day2_lb_ip[0].address}.nip.io") : ""
+  effective_ssl_certs  = var.enable_public_lb ? (var.ssl_certificate_id != "" ? [var.ssl_certificate_id] : [google_compute_managed_ssl_certificate.day2_cert[0].id]) : []
   readonly_evaluation_roles = [
     "roles/container.viewer",
     "roles/run.viewer",
@@ -136,10 +144,11 @@ resource "google_pubsub_topic" "day2_admin_reports" {
 }
 
 # 4. Cloud Run v2 runtime hosting the FastAPI API, Web Console, and ADK Orchestrator
+# Never exposed directly on *.run.app: ingress permits only External/Internal LB + internal GCP callers.
 resource "google_cloud_run_v2_service" "day2_runtime" {
-  name     = "gke-day2-adk-runtime"
+  name     = local.runtime_service_name
   location = var.region
-  ingress  = "INGRESS_TRAFFIC_INTERNAL_ONLY"
+  ingress  = var.enable_public_lb ? "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" : "INGRESS_TRAFFIC_INTERNAL_ONLY"
 
   depends_on = [
     google_project_iam_member.observer_roles,
@@ -171,6 +180,11 @@ resource "google_cloud_run_v2_service" "day2_runtime" {
         "--security_mode=${var.security_mode}",
         "--telemetry_mode=${var.telemetry_mode}",
         "--default_project_id=${var.project_id}",
+        "--auth_mode=${local.effective_auth_mode}",
+        "--bootstrap_admin_email=${var.bootstrap_admin_email}",
+        "--invoker_sa_email=${google_service_account.day2_invoker.email}",
+        "--auto_provision_iap_viewer=${var.auto_provision_iap_viewer}",
+        "--public_lb_enabled=${var.enable_public_lb}",
       ]
 
       env {
@@ -189,6 +203,14 @@ resource "google_cloud_run_v2_service" "day2_runtime" {
         name  = "ADMIN_REPORT_TOPIC"
         value = google_pubsub_topic.day2_admin_reports.id
       }
+      env {
+        name  = "IAP_PROJECT_NUMBER"
+        value = data.google_project.current.number
+      }
+      env {
+        name  = "ALLOWED_OIDC_EMAILS"
+        value = google_service_account.day2_invoker.email
+      }
 
       resources {
         limits = {
@@ -198,6 +220,114 @@ resource "google_cloud_run_v2_service" "day2_runtime" {
       }
     }
   }
+}
+
+# 4b. External Application Load Balancer + Serverless NEG + Identity-Aware Proxy (IAP)
+resource "google_cloud_run_v2_service_iam_member" "iap_invoker" {
+  count    = var.enable_public_lb ? 1 : 0
+  location = google_cloud_run_v2_service.day2_runtime.location
+  name     = google_cloud_run_v2_service.day2_runtime.name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-iap.iam.gserviceaccount.com"
+}
+
+resource "google_compute_global_address" "day2_lb_ip" {
+  count = var.enable_public_lb ? 1 : 0
+  name  = "gke-day2-adk-lb-ip"
+}
+
+resource "google_compute_region_network_endpoint_group" "day2_neg" {
+  count                 = var.enable_public_lb ? 1 : 0
+  name                  = "gke-day2-adk-neg"
+  region                = var.region
+  network_endpoint_type = "SERVERLESS"
+
+  cloud_run {
+    service = google_cloud_run_v2_service.day2_runtime.name
+  }
+}
+
+resource "google_compute_backend_service" "day2_backend" {
+  count                 = var.enable_public_lb ? 1 : 0
+  name                  = "gke-day2-adk-backend"
+  protocol              = "HTTP"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+
+  backend {
+    group = google_compute_region_network_endpoint_group.day2_neg[0].id
+  }
+
+  # Enables Google Cloud Identity-Aware Proxy (Google-managed OAuth client).
+  iap {
+    enabled = true
+  }
+}
+
+resource "google_iap_web_backend_service_iam_member" "iap_access" {
+  for_each            = var.enable_public_lb ? toset(var.iap_allowed_members) : toset([])
+  project             = var.project_id
+  web_backend_service = google_compute_backend_service.day2_backend[0].name
+  role                = "roles/iap.httpsResourceAccessor"
+  member              = each.value
+}
+
+resource "google_compute_managed_ssl_certificate" "day2_cert" {
+  count = var.enable_public_lb && var.ssl_certificate_id == "" ? 1 : 0
+  name  = "gke-day2-adk-ssl-cert"
+
+  managed {
+    domains = [local.effective_ui_domain]
+  }
+}
+
+resource "google_compute_url_map" "day2_https" {
+  count           = var.enable_public_lb ? 1 : 0
+  name            = "gke-day2-adk-https-map"
+  default_service = google_compute_backend_service.day2_backend[0].id
+}
+
+resource "google_compute_target_https_proxy" "day2_https_proxy" {
+  count            = var.enable_public_lb ? 1 : 0
+  name             = "gke-day2-adk-https-proxy"
+  url_map          = google_compute_url_map.day2_https[0].id
+  ssl_certificates = local.effective_ssl_certs
+}
+
+resource "google_compute_global_forwarding_rule" "day2_https_rule" {
+  count                 = var.enable_public_lb ? 1 : 0
+  name                  = "gke-day2-adk-https-rule"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  ip_protocol           = "TCP"
+  port_range            = "443"
+  ip_address            = google_compute_global_address.day2_lb_ip[0].address
+  target                = google_compute_target_https_proxy.day2_https_proxy[0].id
+}
+
+resource "google_compute_url_map" "day2_http_redirect" {
+  count = var.enable_public_lb ? 1 : 0
+  name  = "gke-day2-adk-http-redirect-map"
+
+  default_url_redirect {
+    https_redirect         = true
+    redirect_response_code = "MOVED_PERMANENTLY_DEFAULT"
+    strip_query            = false
+  }
+}
+
+resource "google_compute_target_http_proxy" "day2_http_proxy" {
+  count   = var.enable_public_lb ? 1 : 0
+  name    = "gke-day2-adk-http-proxy"
+  url_map = google_compute_url_map.day2_http_redirect[0].id
+}
+
+resource "google_compute_global_forwarding_rule" "day2_http_rule" {
+  count                 = var.enable_public_lb ? 1 : 0
+  name                  = "gke-day2-adk-http-rule"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  ip_protocol           = "TCP"
+  port_range            = "80"
+  ip_address            = google_compute_global_address.day2_lb_ip[0].address
+  target                = google_compute_target_http_proxy.day2_http_proxy[0].id
 }
 
 # 5. Invoker SA for Pub/Sub and Cloud Scheduler
@@ -218,7 +348,7 @@ resource "google_pubsub_subscription" "day2_push" {
   topic = google_pubsub_topic.day2_events.name
 
   push_config {
-    push_endpoint = "${google_cloud_run_v2_service.day2_runtime.uri}/v1/day2/run"
+    push_endpoint = "${google_cloud_run_v2_service.day2_runtime.uri}/v1/day2/pubsub"
     oidc_token {
       service_account_email = google_service_account.day2_invoker.email
     }

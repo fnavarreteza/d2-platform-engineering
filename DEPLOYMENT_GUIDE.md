@@ -60,6 +60,7 @@ for f in \
   .dockerignore \
   MODULES_GUIDE.md \
   requirements.txt \
+  gke_day2_platform/auth.py \
   gke_day2_platform/cloud_resources.py \
   gke_day2_platform/finops/__init__.py \
   gke_day2_platform/finops/common.py \
@@ -77,12 +78,13 @@ for f in \
   pipelines/Dockerfile \
   pipelines/cloudbuild-build.yaml \
   pipelines/cloudbuild-deploy.yaml \
-  terraform/main.tf; do
+  terraform/main.tf \
+  tests/auth_and_lb_test.py; do
   test -f "$f" && echo "OK: $f" || echo "MISSING: $f"
 done
 ```
 
-Do not move on until all 22 entries print `OK`.
+Do not move on until all 24 entries print `OK`.
 
 ---
 
@@ -165,16 +167,21 @@ gcloud services enable \
   monitoring.googleapis.com \
   logging.googleapis.com \
   securitycenter.googleapis.com \
-  containeranalysis.googleapis.com
+  containeranalysis.googleapis.com \
+  iap.googleapis.com
 ```
 
 *(Omit `securitycenter.googleapis.com` and `containeranalysis.googleapis.com` if you only plan to run `security_mode = "memory"` or `security_mode = "baseline"`.)*
 
-Ensure the Google-managed Pub/Sub service agent exists (prevents failures on brand-new projects when creating the OIDC push subscription in Step 7):
+Ensure the Google-managed Pub/Sub and IAP service agents exist (prevents failures on brand-new projects when creating the OIDC push subscription and External LB + IAP backend IAM binding in Step 7):
 
 ```bash
 gcloud beta services identity create \
   --service=pubsub.googleapis.com \
+  --project="${PROJECT_ID}"
+
+gcloud beta services identity create \
+  --service=iap.googleapis.com \
   --project="${PROJECT_ID}"
 ```
 
@@ -199,6 +206,7 @@ Terraform creates and binds **three dedicated, least-privilege user-managed serv
 | `day2-adk-builder` | Runs Cloud Build (`cloudbuild-build.yaml` and `cloudbuild-deploy.yaml` via `--service-account`) | `roles/logging.logWriter`, `roles/storage.objectViewer`, `roles/artifactregistry.writer`, `roles/run.admin`, plus `roles/iam.serviceAccountUser` **strictly on `day2-adk-observer`** (never project-wide). |
 | `day2-adk-observer` | Cloud Run v2 runtime identity | Read-only viewer roles across GKE, Cloud Run, Cloud SQL, GCE, Dataproc, Vertex AI, Cloud Asset Inventory, Monitoring, Logging, Essential Contacts, SCC findings, and Artifact Analysis, plus `roles/pubsub.publisher` and `roles/aiplatform.user`. |
 | `day2-adk-invoker` | Pub/Sub push & Cloud Scheduler OIDC caller | `roles/run.invoker` strictly on `gke-day2-adk-runtime`. |
+| `service-<PROJECT_NUMBER>@gcp-sa-iap` *(Google-managed)* | External LB Identity-Aware Proxy caller (`enable_public_lb = true`) | `roles/run.invoker` strictly on `gke-day2-adk-runtime` (end-users get `roles/iap.httpsResourceAccessor` via `var.iap_allowed_members`). |
 
 > **Note:** No manual IAM grants on any default service account are required here. Simply ensure your deployer identity has `roles/iam.serviceAccountUser` (included in `roles/owner`) so `gcloud builds submit --service-account=...` can submit builds as `day2-adk-builder`. All provided Cloud Build YAMLs already declare `options.logging: CLOUD_LOGGING_ONLY`, which is required for user-managed Cloud Build service accounts.
 
@@ -259,9 +267,14 @@ execution_mode     = "dry_run"
 cluster_mode       = "memory"           # optional; live GKE clusters are discovered via inventory_mode="gcp"
 inventory_mode     = "memory"           # switch to "gcp" for live Cloud Asset Inventory discovery
 contacts_mode      = "gcp"
-security_mode      = "memory"           # memory | baseline | gcp (SCC v1 + Artifact Analysis)
-telemetry_mode     = "memory"           # memory | gcp (Cloud Monitoring v3 Smoke Detector)
-container_image    = "${IMAGE_URI}"
+security_mode             = "memory"           # memory | baseline | gcp (SCC v1 + Artifact Analysis)
+telemetry_mode            = "memory"           # memory | gcp (Cloud Monitoring v3 Smoke Detector)
+container_image           = "${IMAGE_URI}"
+enable_public_lb          = true               # Exposes UI via External HTTPS LB + IAP (keeps Cloud Run ingress locked)
+ui_domain                 = ""                 # e.g., "day2.example.com" (empty uses <LB_IP>.nip.io)
+iap_allowed_members       = ["user:<you@example.com>"]
+bootstrap_admin_email     = "<you@example.com>"
+auto_provision_iap_viewer = false
 EOF
 ```
 
@@ -391,7 +404,7 @@ gcloud builds submit . \
   --region="${REGION}" \
   --service-account="${BUILDER_SA_RESOURCE}" \
   --config=pipelines/cloudbuild-deploy.yaml \
-  --substitutions="^##^_REGION=${REGION}##_REPO=${REPO_NAME}##_IMAGE_TAG=${IMAGE_TAG}##_SCOPE_TYPE=single_project##_TARGET_PROJECT_IDS=${PROJECT_ID}##_FOLDER_ID=##_ORGANIZATION_ID=##_RESOURCE_TYPES=gke,cloud_run,cloud_sql,gce,dataproc,vertex_ai##_AUTONOMY_LEVEL=L0##_EXECUTION_MODE=dry_run##_CLUSTER_MODE=memory##_INVENTORY_MODE=memory##_CONTACTS_MODE=gcp##_SECURITY_MODE=memory##_TELEMETRY_MODE=memory"
+  --substitutions="^##^_REGION=${REGION}##_REPO=${REPO_NAME}##_IMAGE_TAG=${IMAGE_TAG}##_SCOPE_TYPE=single_project##_TARGET_PROJECT_IDS=${PROJECT_ID}##_FOLDER_ID=##_ORGANIZATION_ID=##_RESOURCE_TYPES=gke,cloud_run,cloud_sql,gce,dataproc,vertex_ai##_AUTONOMY_LEVEL=L0##_EXECUTION_MODE=dry_run##_CLUSTER_MODE=memory##_INVENTORY_MODE=memory##_CONTACTS_MODE=gcp##_SECURITY_MODE=memory##_TELEMETRY_MODE=memory##_INGRESS=internal-and-cloud-load-balancing##_AUTH_MODE=iap_strict##_PUBLIC_LB_ENABLED=true##_BOOTSTRAP_ADMIN_EMAIL=<you@example.com>"
 ```
 
 *(The `^##^` prefix instructs `gcloud` to split substitutions on `##` instead of commas so comma-separated `_TARGET_PROJECT_IDS` and `_RESOURCE_TYPES` values are preserved. Once live APIs are verified, switch `_INVENTORY_MODE=gcp`, `_SECURITY_MODE=baseline` or `gcp`, and `_TELEMETRY_MODE=gcp`.)*
@@ -402,8 +415,20 @@ Keep `container_image` in `terraform/terraform.tfvars` synchronized with `_IMAGE
 
 ## Step 9 — Smoke Test, Web Console Access & Mode Promotion
 
-### 9.1 Health Check (from an authorized VPC host or Cloud Build private pool)
-Because Cloud Run uses `INGRESS_TRAFFIC_INTERNAL_ONLY`, requests from the public internet time out or return `404`. From inside the VPC (using an identity granted `roles/run.invoker`):
+### 9.1 Public HTTPS UI (External Load Balancer + Google Cloud IAP) & Health Check
+When `enable_public_lb = true` (default), Cloud Run uses `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER`, so direct hits to `*.run.app` from the internet are blocked. Traffic enters through the **Global External Application Load Balancer** (`443` HTTPS, `80` HTTP-to-HTTPS redirect) → **IAP** (Google Account Sign-In) → **Serverless NEG** → Cloud Run (`auth_mode = "iap_strict"`):
+
+```bash
+export PUBLIC_UI_URL="$(terraform -chdir=terraform output -raw public_ui_url)"
+export LB_IP="$(terraform -chdir=terraform output -raw public_lb_ip)"
+echo "Public UI: ${PUBLIC_UI_URL} (Static IP: ${LB_IP})"
+```
+
+- **Custom DNS:** Point your `A` record for `ui_domain` to `LB_IP`. Wait for `google_compute_managed_ssl_certificate` (`gke-day2-adk-ssl-cert`) to transition from `PROVISIONING` to `ACTIVE`.
+- **Google Account Access:** Users must be listed in `iap_allowed_members` (`roles/iap.httpsResourceAccessor`) **and** be active in the Console RBAC directory (via `bootstrap_admin_email`, added by an admin under **Users & Essential Contacts**, or `auto_provision_iap_viewer = true`).
+- **OAuth Consent Screen:** On a brand-new project, ensure **APIs & Services → OAuth consent screen** is configured (Internal for Google Workspace orgs, or External with test users) so Google's IAP login prompt can issue assertions.
+
+From an authorized VPC host (or Cloud Build private pool) using an identity with `roles/run.invoker`, you can still check internal Cloud Run health directly:
 
 ```bash
 export RUNTIME_URL="$(terraform -chdir=terraform output -raw runtime_url)"
@@ -414,10 +439,8 @@ curl -fsS -H "Authorization: Bearer ${TOKEN}" "${RUNTIME_URL}/healthz"
 
 Expected output:
 ```json
-{"status":"ok","autonomy_level":"L0_OBSERVER","execution_mode":"dry_run","scope_type":"single_project","contacts_mode":"gcp","inventory_mode":"memory","security_mode":"memory","telemetry_mode":"memory"}
+{"status":"ok","autonomy_level":"L0_OBSERVER","execution_mode":"dry_run","scope_type":"single_project","contacts_mode":"gcp","inventory_mode":"memory","security_mode":"memory","telemetry_mode":"memory","auth_mode":"iap_strict","public_lb_enabled":true}
 ```
-
-> **Expected `HTTP 401` on `/v1/*`:** Direct `curl` calls to `/v1/*` with only a Cloud Run OIDC token return `HTTP 401` by design until fronted by **Identity-Aware Proxy (IAP)** injecting `X-Goog-Authenticated-User-Email` (matching an active user in the console user store). Expose `gke-day2-adk-runtime` internally behind an HTTPS Load Balancer + Serverless NEG + IAP to grant engineers browser access to `/`. See `SPEC.md` §7 for production cryptographic IAP/OIDC JWT verification and persistent `PlatformStateStore`.
 
 ### 9.2 Inspect `Day2Audit` Logs
 ```bash
@@ -447,6 +470,10 @@ gcloud logging read \
 | `--telemetry_mode` | `memory`, `gcp` | `memory` | Sample trajectories (`memory`) or live Cloud Monitoring v3 `ListTimeSeries` (`gcp`, uses existing `roles/monitoring.viewer`). |
 | `--default_project_id` | string | `GOOGLE_CLOUD_PROJECT` or `example-platform-pilot` | Default GCP project when omitted per request. |
 | `--dev_user_email` | string | `""` (disabled) | Local dev fallback identity header (keep empty in production). |
+| `--auth_mode` | `iap_strict`, `iap_header`, `dev` | `iap_header` *(TF LB: `iap_strict`)* | HTTP authentication mode (`iap_strict` enforces cryptographic IAP JWT or Google OIDC verification). |
+| `--bootstrap_admin_email` | comma-separated emails | `""` | Google Cloud account email(s) seeded as console `admin` on startup. |
+| `--auto_provision_iap_viewer` | `true`, `false` | `false` | Auto-provision verified IAP Google accounts as console `viewer`s. |
+| `--public_lb_enabled` | `true`, `false` | `false` | Flags External LB + IAP fronting in `/healthz` and `/v1/auth/session`. |
 | `--prompt` | string | sample drift/FinOps prompt | Prompt executed in `--mode=cli`. |
 | `--port` | `1`–`65535` | `$PORT` or `8080` | HTTP port in `--mode=server`. |
 
@@ -463,7 +490,7 @@ Force read-only `dry_run` immediately (halts both mutations and notifications):
 gcloud run services update gke-day2-adk-runtime \
   --project="${PROJECT_ID}" \
   --region="${REGION}" \
-  --args="--mode=server,--autonomy_level=L0,--execution_mode=dry_run,--cluster_mode=memory,--inventory_mode=memory,--contacts_mode=gcp,--security_mode=memory,--telemetry_mode=memory,--default_project_id=${PROJECT_ID}"
+  --args="--mode=server,--autonomy_level=L0,--execution_mode=dry_run,--cluster_mode=memory,--inventory_mode=memory,--contacts_mode=gcp,--security_mode=memory,--telemetry_mode=memory,--default_project_id=${PROJECT_ID},--auth_mode=iap_strict,--bootstrap_admin_email=<you@example.com>,--invoker_sa_email=day2-adk-invoker@${PROJECT_ID}.iam.gserviceaccount.com,--public_lb_enabled=true"
 ```
 
 Mirror `autonomy_level = "L0"` and `execution_mode = "dry_run"` in `terraform/terraform.tfvars`.
@@ -485,8 +512,11 @@ Mirror `autonomy_level = "L0"` and `execution_mode = "dry_run"` in `terraform/te
 | `toomanyrequests` pulling `openpolicyagent/opa:latest-static` | Docker Hub anonymous pull rate limit on shared Cloud Build worker IPs. | Mirror the OPA image into Artifact Registry (or configure an Artifact Registry remote repository proxy) and update Step 1's `name:` field. |
 | `ValueError: Missing key inputs argument` from `google-genai` | `GOOGLE_GENAI_USE_VERTEXAI=true` is missing on Cloud Run. | Redeploy via updated `terraform/main.tf` or `pipelines/cloudbuild-deploy.yaml` (both set `GOOGLE_GENAI_USE_VERTEXAI=true`). |
 | `ConfigException: Service host/port is not set` | `cluster_mode = "gke"` runs `load_incluster_config()`, which only exists inside a GKE pod (not Cloud Run). | Keep `cluster_mode = "memory"` on Cloud Run for initial testing, or add ADC-based GKE API auth / deploy in-cluster on GKE with Workload Identity. |
-| `HTTP 401` calling `/v1/*` | Expected when `X-Goog-Authenticated-User-Email` is absent. | Put the service behind IAP for browser access, or pass `--dev_user_email=admin@example.com` **only** when running locally. |
-| `HTTP 403` calling `/healthz` or timeout/404 | Caller lacks `roles/run.invoker`, OIDC `--audiences` does not match `RUNTIME_URL`, or caller is outside the VPC (`INGRESS_TRAFFIC_INTERNAL_ONLY`). | Call from an authorized VPC host and regenerate the token with `--audiences="${RUNTIME_URL}"`. |
+| `HTTP 401` calling `/v1/*` | Expected when neither a valid IAP JWT (`X-Goog-IAP-JWT-Assertion`) nor a verified Google OIDC Bearer token is present (`auth_mode = "iap_strict"`). | Access the UI via `public_ui_url` (External HTTPS LB + IAP), or pass `--dev_user_email=admin@example.com --auth_mode=dev` **only** when running locally. |
+| `HTTP 403` at IAP login screen (`You don't have access`) | Google account lacks `roles/iap.httpsResourceAccessor` on `gke-day2-adk-backend` or OAuth consent screen is missing. | Add `"user:<email>"` (or group/domain) to `var.iap_allowed_members`, run `terraform apply`, and verify **APIs & Services → OAuth consent screen**. |
+| Google-managed SSL cert stuck in `PROVISIONING` | DNS `A` record for `ui_domain` does not yet resolve to `public_lb_ip` (or HTTP/HTTPS LB propagation is still completing). | Point `ui_domain` `A` record to `terraform output -raw public_lb_ip` and wait 10–60 minutes for certificate provisioning. |
+| Signed in with Google, but Console shows `Not Authorized` (`403`) | Authenticated Google email is not in the Console RBAC user store (`InMemoryStateStore`). | Set `bootstrap_admin_email` in `terraform.tfvars`, add the user in **Users & Essential Contacts**, or enable `auto_provision_iap_viewer = true`. |
+| `HTTP 403` calling `/healthz` directly on `RUNTIME_URL` | Direct `*.run.app` access is blocked by `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER`, or caller lacks `roles/run.invoker` / matching OIDC `--audiences`. | Use `public_ui_url` for browser traffic, or call `RUNTIME_URL/healthz` from an authorized VPC host with `--audiences="${RUNTIME_URL}"`. |
 | `PERMISSION_DENIED` or empty CVE results with `security_mode = "gcp"` | `securitycenter.googleapis.com` or `containeranalysis.googleapis.com` is disabled, SCC is not activated on the project/org, or `day2-adk-observer` lacks `roles/securitycenter.findingsViewer` / `roles/containeranalysis.occurrences.viewer`. | Enable both APIs (Step 2), confirm IAM bindings via Terraform, or temporarily set `security_mode = "baseline"` to run deterministic asset posture checks without SCC. |
 | Empty forecasts with `telemetry_mode = "gcp"` | Monitored resources had fewer than 2 aligned `300s` data points inside the default `8h` lookback window, all series are currently `healthy`, or `roles/monitoring.viewer` is missing. | Pass `?include_healthy=true` to `GET /v1/smoke-detector/forecast` (or check the **Include healthy** box in the **Smoke Detector** tab) to confirm series ingestion and inspect Cloud Run logs for `Querying Cloud Monitoring`. |
 | FinOps dollar totals differ from Cloud Billing invoices | Expected in MVP—`GET /v1/finops/summary` computes `pricing_basis = "reference_list_estimate_usd"` using reference on-demand vCPU/GiB rates for relative ranking. | Join your BigQuery Cloud Billing Export (FOCUS) into the FinOps estimator (see `SPEC.md` §7 and `MODULES_GUIDE.md` §6) for negotiated/invoiced actuals. |

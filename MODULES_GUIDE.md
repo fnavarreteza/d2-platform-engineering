@@ -14,12 +14,12 @@ This solution overlays a **brownfield-first, non-invasive agentic control plane*
 2. **Six Covered GCP Services (Auto-Discovered — No GKE Cluster Required at Deploy Time):** Applies unified operational, FinOps, security, and forecasting checks across **GKE** (`gke`), **Cloud Run** (`cloud_run`), **Cloud SQL** (`cloud_sql`), **Compute Engine** (`gce`), **Cloud Dataproc** (`dataproc`), and **Vertex AI Endpoints** (`vertex_ai`). Under `inventory_mode = "gcp"`, Cloud Asset Inventory v1 discovers all six resource types automatically across the selected scope without asking for any GKE cluster name during installation.
 3. **Per-Service FinOps Foundation Assessments:** Evaluates each service through its own dedicated Python module aligned to the FinOps Foundation Framework (`Allocation`, `Workload Optimization`, `Rate Optimization`, `Architecting & Workload Placement`, and `Sustainability`).
 4. **Predictive Issue Forecasting ("Smoke Detector"):** Analyzes chronological metric trends, abrupt EWMA anomalies, and slope acceleration to predict emerging exhaustion or latency SLO breaches before static pages trigger.
-5. **CVE & Security Posture Analysis:** Combines 9 deterministic asset baseline checks with optional live Security Command Center v1 and Artifact Analysis scans, ranking findings with exploit-aware scoring and pairing each with actionable remediation text and YAML patch templates.
+5. **CVE & Security Posture Analysis:** Combines 12 deterministic asset baseline checks with optional live Security Command Center v1 and Artifact Analysis scans, ranking findings with exploit-aware scoring and pairing each with actionable remediation text and YAML patch templates.
 6. **Three Canonical Operating Modes under Bounded Autonomy (`L0`–`L3`):**
    - `dry_run` — Evaluates findings and resolves notification recipients with **zero mutations and zero outbound alerts** (`simulated_dry_run`).
    - `notification_only` *(Reporting, default)* — Read-only analysis; routes structured per-project reports to verified **Google Cloud Essential Contacts** matching the finding's `NotificationCategory`, queueing candidate fixes for human review.
    - `automatic` — Executes policy-approved, high-confidence (`>= 0.85`), bounded (`target_ratio <= 0.20`) actions gated by autonomy level (`L1+` GitOps PR proposals, `L3` canary patch plans) and mandatory `tier-0` human approval. Everything else—including unfixable CVEs and CUD financial-commitment advisories—automatically downgrades to `notification_only`.
-7. **Built-In Internal-VPC Management Console:** Zero-CDN static web UI served directly by FastAPI with fail-closed RBAC (`viewer`, `operator`, `admin`), project-level access enforcement, report inspection/export/resend, FinOps and Smoke Detector dashboards, and manual remediation Approve / Dry Run / Execute / Reject workflows.
+7. **Public HTTPS Management Console Behind External Load Balancer + Google Cloud IAP:** Zero-CDN static web UI served via FastAPI (`/`), exposed publicly through a **Global External HTTPS Application Load Balancer** + **Serverless NEG** + **Identity-Aware Proxy (IAP)** while keeping Cloud Run ingress locked to `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER`. Includes cryptographic IAP JWT & Google OIDC verification (`auth.py`), fail-closed RBAC (`viewer`, `operator`, `admin`), Google account session indicator / account switch (`/_gcp_iap/clear_login_cookie`), project-level access enforcement, report inspection/export/resend, FinOps and Smoke Detector dashboards, and manual remediation Approve / Dry Run / Execute / Reject workflows.
 
 ---
 
@@ -27,10 +27,13 @@ This solution overlays a **brownfield-first, non-invasive agentic control plane*
 
 ```mermaid
 flowchart TB
-  subgraph Entry["Entrypoints & Presentation"]
+  subgraph Entry["Entrypoints, Edge Auth & Presentation"]
+    LB["Global External HTTPS LB + IAP\n(Serverless NEG -> Cloud Run\nINGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER)"]
     Web["gke_day2_platform/web/\nindex.html · styles.css · app.js\n(7-tab zero-CDN console)"]
+    Auth["gke_day2_platform/auth.py\nGoogleAuthVerifier (IAP JWT + OIDC)"]
     Server["gke_day2_platform/server.py\nFastAPI REST API · RBAC · CLI · workflow runner"]
-    Web --> Server
+    LB --> Web --> Server
+    Server --> Auth
   end
 
   subgraph Control["Orchestration, Tooling & Governance"]
@@ -45,7 +48,7 @@ flowchart TB
   subgraph Domain["Specialized Analysis & Discovery Modules"]
     Resources["cloud_resources.py\nScope & CAI v1 inventory"]
     Contacts["contacts.py\nEssential Contacts v1 +\nlocal overrides"]
-    FinOps["finops/\n__init__ · common\ngke · cloud_sql · gce\ndataproc · vertex_ai"]
+    FinOps["finops/\n__init__ · common\ngke · cloud_run · cloud_sql\ngce · dataproc · vertex_ai"]
     Sec["security.py\nPosture baselines · SCC v1\nArtifact Analysis"]
     Smoke["smoke_detector.py\nOLS trend · EWMA z-score\nCloud Monitoring v3"]
     Models["models.py\nShared enums, dataclasses & TypedDicts"]
@@ -71,15 +74,17 @@ Each external GCP dependency is isolated behind a Python `Protocol` so teams can
 | `--contacts_mode` | `memory`, `gcp` | `memory` *(TF: `gcp`)* | `contacts.py` | Essential Contacts API v1 (`roles/essentialcontacts.viewer`) |
 | `--security_mode` | `memory`, `baseline`, `gcp` | `memory` | `security.py` | Security Command Center v1 (`roles/securitycenter.findingsViewer`) & Artifact Analysis (`roles/containeranalysis.occurrences.viewer`) |
 | `--telemetry_mode` | `memory`, `gcp` | `memory` | `smoke_detector.py` | Cloud Monitoring v3 (`roles/monitoring.viewer`) |
+| `--auth_mode` | `iap_strict`, `iap_header`, `dev` | `iap_header` *(TF LB: `iap_strict`)* | `auth.py` / `server.py` | Google Cloud IAP (`X-Goog-IAP-JWT-Assertion`) & Google OIDC (`Authorization: Bearer`) |
 
 ---
 
-## 3. Master File Catalog (43 Repository Files)
+## 3. Master File Catalog (45 Repository Files)
 
 | Path | Layer | Role / Purpose |
 | :--- | :--- | :--- |
 | `gke_day2_platform/__init__.py` | Core package | Marks `gke_day2_platform` as an importable Python package. |
-| `gke_day2_platform/models.py` | Core contracts | Single source of truth for enums, frozen dataclasses, and JSON-serializable `TypedDict` payloads. |
+| `gke_day2_platform/models.py` | Core contracts | Single source of truth for enums (`ScopeType`, `ResourceType`, `AuthMode`, etc.), frozen dataclasses (`AuthenticatedIdentity`, etc.), and JSON-serializable `TypedDict` payloads. |
+| `gke_day2_platform/auth.py` | Authentication | `GoogleAuthVerifier` verifying Google Cloud IAP JWT assertions (`X-Goog-IAP-JWT-Assertion`), Google OIDC Bearer tokens (Scheduler/PubSub), and `iap_strict` / `iap_header` / `dev` modes. |
 | `gke_day2_platform/store.py` | Persistence | `PlatformStateStore` protocol and `InMemoryStateStore` holding users, runs, findings, reports, and remediations. |
 | `gke_day2_platform/cloud_resources.py` | Discovery | Expands `single_project` / `multi_project` / `folder` / `organization` scope and reads unified snapshots across all 6 services via Cloud Asset Inventory v1 (or memory fixtures). |
 | `gke_day2_platform/contacts.py` | Audience routing | Resolves verified, inherited per-project recipients from Essential Contacts API v1 plus local manual overrides. |
@@ -96,23 +101,24 @@ Each external GCP dependency is isolated behind a Python `Protocol` so teams can
 | `gke_day2_platform/guardrails.py` | Governance | `PolicyGate` enforcing `L0`–`L3` levels, blast-radius cap, dry-run lock, `tier-0` approval, task-scoped `ContextVar` mode override, `Day2Audit` logging, and ADK `before_tool_callback`. |
 | `gke_day2_platform/gke_tools.py` | Tool layer | `GkeDay2Toolset` exposing 22 typed methods shared by ADK agents and FastAPI endpoints, plus `ClusterDataSource` and `AdminNotifier` protocols/implementations. |
 | `gke_day2_platform/agents.py` | Multi-agent graph | `build_day2_platform_agent()` constructing `day2_orchestrator` and 5 sub-agents/pipelines with Gemini Flash/Pro model tiering. |
-| `gke_day2_platform/server.py` | Runtime & API | Hybrid `absl.app` CLI runner and FastAPI HTTP server with fail-closed IAP-header RBAC, REST API endpoints, deterministic workflow runner, and static UI routes. |
-| `gke_day2_platform/web/index.html` | Web console | Zero-CDN 7-tab management console markup. |
-| `gke_day2_platform/web/styles.css` | Web console | Minimal responsive styling for KPI cards, tables, mode/status badges, capability pill rows, and inline SVG sparklines. |
-| `gke_day2_platform/web/app.js` | Web console | Vanilla JS API client constructing all DOM nodes with `document.createElement` / `textContent` and `createElementNS` (never `innerHTML` for API data). |
+| `gke_day2_platform/server.py` | Runtime & API | Hybrid `absl.app` CLI runner and FastAPI HTTP server with `GoogleAuthVerifier` (`iap_strict` IAP JWT / OIDC verification), RBAC, `/v1/auth/session`, `/v1/day2/pubsub`, deterministic workflow runner, and static UI routes. |
+| `gke_day2_platform/web/index.html` | Web console | Zero-CDN 7-tab management console markup with Google IAP session badge, account switch link, and auth gate card. |
+| `gke_day2_platform/web/styles.css` | Web console | Minimal responsive styling for KPI cards, tables, mode/status badges, auth gate banner, capability pill rows, and inline SVG sparklines. |
+| `gke_day2_platform/web/app.js` | Web console | Vanilla JS API client checking `/v1/auth/session` and constructing all DOM nodes with `document.createElement` / `textContent` and `createElementNS` (never `innerHTML` for API data). |
 | `policies/day2_guardrails.rego` | Policy as Code | OPA v1 Rego policy mirroring `guardrails.py` (supported resource types, per-action autonomy tier, blast radius, Tier-0 lock, and 3-mode dispositions). |
-| `terraform/main.tf` | IaC | Provisions Artifact Registry, **three dedicated user-managed SAs** (`day2-adk-builder` for Cloud Build with zero default Compute SA usage, `day2-adk-observer` with conditional project/multi-project/folder/org least-privilege IAM, and `day2-adk-invoker` for Pub/Sub & Scheduler), Pub/Sub topics & push subscription, internal-only Cloud Run v2 runtime (no GKE cluster variable required), and daily `notification_only` Cloud Scheduler job. |
-| `terraform/variables.tf` | IaC | Input variables and validation blocks (`scope_type`, `resource_types`, `autonomy_level`, `execution_mode`, `cluster_mode`, `inventory_mode`, `contacts_mode`, `security_mode`, `telemetry_mode`, etc.). |
-| `terraform/outputs.tf` | IaC | Exports `runtime_url`, `builder_service_account`, `builder_service_account_resource`, `observer_service_account`, `events_topic`, and `admin_reports_topic`. |
-| `terraform/terraform.tfvars.example` | IaC example | Starting variable file configured for a safe `single_project` + `L0` + `dry_run` + `memory` first deploy. |
+| `terraform/main.tf` | IaC | Provisions Artifact Registry, **three dedicated user-managed SAs** (`day2-adk-builder`, `day2-adk-observer`, `day2-adk-invoker`), Pub/Sub topics & push subscription (`/v1/day2/pubsub`), Cloud Run v2 runtime (`INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER`), **Global External HTTPS Application Load Balancer + Serverless NEG + Google Cloud IAP**, and daily `notification_only` Cloud Scheduler job. |
+| `terraform/variables.tf` | IaC | Input variables and validation blocks (`scope_type`, `resource_types`, `autonomy_level`, `execution_mode`, `enable_public_lb`, `ui_domain`, `iap_allowed_members`, `auth_mode`, `bootstrap_admin_email`, `auto_provision_iap_viewer`, etc.). |
+| `terraform/outputs.tf` | IaC | Exports `public_ui_url`, `public_lb_ip`, `ui_domain`, `iap_backend_service_name`, `iap_expected_audience`, `iap_service_agent`, `runtime_url`, `builder_service_account`, `builder_service_account_resource`, `observer_service_account`, `events_topic`, and `admin_reports_topic`. |
+| `terraform/terraform.tfvars.example` | IaC example | Starting variable file configured for a safe `single_project` + `L0` + `dry_run` + `memory` + External LB/IAP first deploy. |
 | `pipelines/Dockerfile` | Container build | Slim Python 3.12 container copying `requirements.txt` and the full `gke_day2_platform/` package, launching `python -m gke_day2_platform.server`. |
 | `pipelines/cloudbuild-build.yaml` | CI/CD build | Initial pipeline (OPA check + Docker build + Artifact Registry push) used before full `terraform apply` to prevent Cloud Run `Error 409` conflicts. |
-| `pipelines/cloudbuild-deploy.yaml` | CI/CD deploy | Subsequent redeploy pipeline rebuilding/pushing the image and updating Cloud Run v2 using `--args=^##^...` so comma-separated flags stay intact. |
+| `pipelines/cloudbuild-deploy.yaml` | CI/CD deploy | Subsequent redeploy pipeline rebuilding/pushing the image and updating Cloud Run v2 using `--args=^##^...` and `--ingress=${_INGRESS}` (`internal-and-cloud-load-balancing`). |
 | `pipelines/cloudbuild-day2-audit.yaml` | Scheduled audit | Optional Cloud Build job that invokes `POST /v1/day2/run` in `notification_only` mode with an OIDC identity token. |
 | `.github/workflows/day2-ci.yml` | PR CI | GitHub Actions workflow running `pytest -v tests/`, `opa check`, `terraform fmt -check`, and `terraform validate`. |
-| `requirements.txt` | Dependencies | Pinned minimum Python package versions (`google-adk`, `google-genai`, Cloud SDKs for Asset Inventory, Essential Contacts, SCC v1, Artifact Analysis, and Monitoring v3, `fastapi`, `uvicorn`, `pydantic`, `absl-py`, `immutabledict`, `kubernetes`). |
+| `requirements.txt` | Dependencies | Pinned minimum Python package versions (`google-adk`, `google-genai`, `google-auth`, Cloud SDKs for Asset Inventory, Essential Contacts, SCC v1, Artifact Analysis, and Monitoring v3, `fastapi`, `uvicorn`, `pydantic`, `absl-py`, `immutabledict`, `kubernetes`). |
 | `tests/guardrails_test.py` | Unit tests | Tests `PolicyGate.evaluate_action`, `decide_disposition` across all 3 modes, `before_tool_callback` per-tool minimum levels (including `L3` canary plans), and `override_execution_mode` scoping. |
-| `tests/agents_and_tools_test.py` | Unit tests | End-to-end offline tests covering Essential Contacts filtering, 3-mode dispatch, GKE/multi-service drift/FinOps/security, all 5 FinOps Foundation modules, Smoke Detector trend/spike/healthy behavior, ADK hierarchy wiring, org-wide contact isolation, RBAC (`401`/`403`), and FastAPI endpoints. |
+| `tests/agents_and_tools_test.py` | Unit tests | End-to-end offline tests covering Essential Contacts filtering, 3-mode dispatch, GKE/multi-service drift/FinOps/security, all 6 FinOps Foundation modules, Smoke Detector trend/spike/healthy behavior, ADK hierarchy wiring, org-wide contact isolation, RBAC (`401`/`403`), and FastAPI endpoints. |
+| `tests/auth_and_lb_test.py` | Unit tests | Tests `GoogleAuthVerifier` (`iap_strict` spoofed-header rejection, IAP JWT issuer/audience verification, Google OIDC Bearer verification), `bootstrap_admin_emails`, `auto_provision_iap_viewer`, `/v1/auth/session`, and `/v1/day2/pubsub`. |
 | `.gcloudignore` | Packaging hygiene | Keeps `.venv/`, `.terraform/`, git files, and caches out of Cloud Build uploads while guaranteeing `pipelines/Dockerfile` and source folders are uploaded. |
 | `.dockerignore` | Container hygiene | Keeps local state, tests, docs, and Terraform files out of the Docker build context. |
 | `.gitignore` | VCS hygiene | Prevents committing secrets/local state (`terraform.tfvars`, `*.tfstate`, `tfplan`, `.venv/`, `__pycache__/`). |
@@ -122,7 +128,7 @@ Each external GCP dependency is isolated behind a Python `Protocol` so teams can
 | `DEPLOYMENT_GUIDE.md` | Documentation | Step-by-step bootstrap order, IAM setup, Terraform & Cloud Build commands, CLI flag reference, kill switch, troubleshooting, and teardown. |
 | `MODULES_GUIDE.md` | Documentation | This file—solution purpose, module-by-module guide, data flows, and extension seams. |
 
-*(In Google Drive, the root folder also stores `gke-day2-platform.tar.gz`, which bundles the 43 repository files above with exact filenames and dotfiles preserved.)*
+*(In Google Drive / GitHub, `gke-day2-platform.tar.gz` bundles the repository files with exact filenames and dotfiles preserved.)*
 
 ---
 
@@ -132,8 +138,8 @@ Each external GCP dependency is isolated behind a Python `Protocol` so teams can
 
 #### `gke_day2_platform/models.py`
 - **Purpose:** Defines every shared enum, immutable record (`@dataclasses.dataclass(frozen=True)`), and JSON-ready `TypedDict` contract so modules communicate with strict typing and no circular dependencies.
-- **Key Enums:** `ScopeType` (`single_project`, `multi_project`, `organization`), `ResourceType` (`gke`, `cloud_sql`, `gce`, `dataproc`, `vertex_ai`), `AutonomyLevel` (`L0_OBSERVER=0`..`L3_BOUNDED=3`), `ExecutionMode` (`dry_run`, `notification_only`, `automatic`), `RecommendationDisposition` (`dry_run`, `notification_only`, `execute`), `ServiceTier` (`tier-0`, `tier-1`, `tier-2`, `non-prod`), `UserRole` (`viewer`, `operator`, `admin`), `ProcessStatus`, and `RemediationStatus`.
-- **Key Records:** `EvaluationScope`, `CloudResourceSnapshot` (common normalized representation of all 5 GCP services), `GkeDeploymentSnapshot`, `ResourceDriftFinding`, `ResourceFinOpsRecommendation`, `FinOpsAssessment`, `MetricSeries`, `SmokeDetectorForecast`, `PrioritizedSecurityFinding`, `EssentialContact`, `PlatformSettings`, `ConsoleUser`, `ProcessRun`, `FindingRecord`, `RemediationRecord`, `PolicyDecision`, `RecommendationDecision`, and `AuditRecord`.
+- **Key Enums:** `ScopeType` (`single_project`, `multi_project`, `folder`, `organization`), `ResourceType` (`gke`, `cloud_run`, `cloud_sql`, `gce`, `dataproc`, `vertex_ai`), `AutonomyLevel` (`L0_OBSERVER=0`..`L3_BOUNDED=3`), `ExecutionMode` (`dry_run`, `notification_only`, `automatic`), `RecommendationDisposition` (`dry_run`, `notification_only`, `execute`), `ServiceTier` (`tier-0`, `tier-1`, `tier-2`, `non-prod`), `UserRole` (`viewer`, `operator`, `admin`), `AuthMode` (`iap_strict`, `iap_header`, `dev`), `ProcessStatus`, and `RemediationStatus`.
+- **Key Records:** `EvaluationScope`, `CloudResourceSnapshot` (common normalized representation of all 6 GCP services), `AuthenticatedIdentity`, `GkeDeploymentSnapshot`, `ResourceDriftFinding`, `ResourceFinOpsRecommendation`, `FinOpsAssessment`, `MetricSeries`, `SmokeDetectorForecast`, `PrioritizedSecurityFinding`, `EssentialContact`, `PlatformSettings`, `ConsoleUser`, `ProcessRun`, `FindingRecord`, `RemediationRecord`, `PolicyDecision`, `RecommendationDecision`, and `AuditRecord`.
 - **Key Report Dicts:** `ScopeResolutionReport`, `CloudResourceListReport`, `ScopeFinOpsReport`, `ScopeForecastReport`, `ScopeSecurityReport`, `ProjectContactsReport`, `AdminReportDict`, `RecommendationDispatchDict`, `PrProposalDict`, and `PatchPlanDict`.
 
 #### `gke_day2_platform/store.py`
@@ -184,11 +190,11 @@ Each supported service has its own evaluator exporting `evaluate(snapshot, metri
 ---
 
 ### 4.4 Security, CVE & Posture Engine (`gke_day2_platform/security.py`)
-- **Purpose:** Scans, normalizes, deduplicates, scores, and generates remediation plans for vulnerabilities (CVEs) and configuration posture issues across all 5 services.
+- **Purpose:** Scans, normalizes, deduplicates, scores, and generates remediation plans for vulnerabilities (CVEs) and configuration posture issues across all 6 services.
 - **Key Functions:**
   - `severity_from_cvss(cvss)`: `CRITICAL` (`>= 9.0`), `HIGH` (`>= 7.0`), `MEDIUM` (`>= 4.0`), `LOW` (`< 4.0`).
   - `compute_priority_score(cvss, tier, exposed, fix_avail, exploit_known=False)`: sums CVSS + tier (`+3.0` `tier-0`, else `+1.5`) + internet exposure (`+2.5`) + upstream fix available (`+1.0`) + known exploitation (`+2.0`).
-  - `evaluate_posture_baselines(snapshots)`: deterministic checks covering Cloud SQL (`POSTURE-SQL-001` public IPv4, `POSTURE-SQL-002` backups disabled, `POSTURE-SQL-003` TLS not enforced), GCE (`POSTURE-GCE-001` Shielded VM disabled, `POSTURE-GCE-002` public IP), Dataproc (`POSTURE-DP-001` missing `idle_delete_ttl`, `POSTURE-DP-002` external node IPs), Vertex AI (`POSTURE-VAI-001` mutable `:latest` tag), and GKE (`POSTURE-GKE-001` mutable `:latest` tag).
+  - `evaluate_posture_baselines(snapshots)`: 12 deterministic checks covering Cloud Run (`POSTURE-RUN-001` unauthenticated public ingress, `POSTURE-RUN-002` mutable `:latest` tag, `POSTURE-RUN-003` default Compute SA), Cloud SQL (`POSTURE-SQL-001` public IPv4, `POSTURE-SQL-002` backups disabled, `POSTURE-SQL-003` TLS not enforced), GCE (`POSTURE-GCE-001` Shielded VM disabled, `POSTURE-GCE-002` public IP), Dataproc (`POSTURE-DP-001` missing `idle_delete_ttl`, `POSTURE-DP-002` external node IPs), Vertex AI (`POSTURE-VAI-001` mutable `:latest` tag), and GKE (`POSTURE-GKE-001` mutable `:latest` tag).
   - `build_recommendation(item)`: returns `(recommendation, remediation_action, remediation_patch_yaml)`. Fixable `gke`/`cloud_sql`/`vertex_ai` CVEs and posture rules map to `propose_gitops_pr` (`L1`); fixable `gce`/`dataproc` CVEs map to `canary_patch_deploy` (`L3`); unfixable findings (`fix_available = False`) attach compensating-control guidance and map to `publish_admin_report` so they are never auto-executed.
   - `prioritize_findings()` deduplicates on `(project_id, resource_type, resource_name, finding_id)` and sorts descending by `priority_score`; `summarize_findings()` aggregates counts.
 - **Scanners (`SecurityScanner` protocol):** `PostureBaselineScanner`, `GcpSecurityCommandCenterScanner` (SCC v1 `list_findings` with `state="ACTIVE"`), `GcpArtifactAnalysisScanner` (`google.cloud.devtools.containeranalysis_v1` Grafeas `kind="VULNERABILITY"` occurrences), and `CompositeSecurityScanner`.
@@ -203,7 +209,7 @@ Each supported service has its own evaluator exporting `evaluate(snapshot, metri
   - `is_accelerating(xs, ys)` — Returns `True` when the second half of the window rises `> 25%` faster than the first half.
   - `forecast_series(series, horizon_hours=24.0)` — Produces a `SmokeDetectorForecast` with status (`critical_imminent`, `warning_trending`, `watch`, `healthy`), `risk_score` (`0`–`100`), `confidence` (`0.35`–`0.95`), `likely_issue`, `recommendation`, `remediation_action`, and patch YAML.
   - `evaluate_series()` — Batch-evaluates series, filters out `healthy` items unless `include_healthy=True`, computes status/service counters, and sorts highest-risk first.
-- **Providers (`MetricSeriesProvider` protocol):** `InMemoryMetricSeriesProvider` (6 deterministic multi-service series covering rising trends, an EWMA latency spike, and a healthy flat VM) and `GcpCloudMonitoringSeriesProvider` (queries Cloud Monitoring v3 `ListTimeSeries` with `300s` `ALIGN_MEAN` alignment, reversing returned points into chronological order).
+- **Providers (`MetricSeriesProvider` protocol):** `InMemoryMetricSeriesProvider` (7 deterministic multi-service series spanning all 6 services: rising trends, an EWMA latency spike, and a healthy flat VM) and `GcpCloudMonitoringSeriesProvider` (queries Cloud Monitoring v3 `ListTimeSeries` with `300s` per-metric alignment, reversing returned points into chronological order).
 
 ---
 
@@ -243,9 +249,9 @@ Each supported service has its own evaluator exporting `evaluate(snapshot, metri
     4. `finops_pipeline` (`SequentialAgent`: `Flash` FinOps Foundation analyzer → `Flash` proposer dispatching `BILLING,TECHNICAL`).
     5. `secops_cve_agent` (`Pro`: CVE/posture evaluator dispatching `SECURITY,TECHNICAL` and invoking `propose_canary_patch_plan` when permitted).
 
-#### `gke_day2_platform/server.py` & `gke_day2_platform/web/`
-- **Purpose:** Hosts the single-command CLI (`--mode=cli`) and Cloud Run FastAPI service (`--mode=server`). Enforces fail-closed identity header parsing (`X-Goog-Authenticated-User-Email`, with optional local-only `--dev_user_email`), role checks (`viewer`, `operator`, `admin`), per-project authorization, global `dry_run` locks (`HTTP 409` on live resend/execute), Pydantic request validation, deterministic workflows (`full_audit`, `sre_triage`, `smoke_detector`, `drift_check`, `finops`, `secops`), and static asset routes for `web/{index.html,styles.css,app.js}`.
-- **Web Console Tabs (7):** **Overview & Setup** (featuring the **Organization Projects Included in Solution** picker with **Load Org Projects**, search filter, Select All/Clear, and checkboxes backed by `GET /v1/projects?organization_id=...`), **Processes** (with project checkboxes for multi-project runs), **FinOps (Foundation)**, **Smoke Detector** (with horizon selector and SVG sparklines), **Reports & Results**, **Remediations**, and **Users & Essential Contacts**.
+#### `gke_day2_platform/auth.py`, `gke_day2_platform/server.py` & `gke_day2_platform/web/`
+- **Purpose:** `auth.py` implements `GoogleAuthVerifier` (cryptographic `X-Goog-IAP-JWT-Assertion` verification via Google's IAP public keys, Google OIDC `Authorization: Bearer` verification for Cloud Scheduler / Pub/Sub, and `iap_strict` / `iap_header` / `dev` mode handling). `server.py` hosts the single-command CLI (`--mode=cli`) and Cloud Run FastAPI service (`--mode=server`), enforcing RBAC (`viewer`, `operator`, `admin`), `--bootstrap_admin_email`, `--auto_provision_iap_viewer`, per-project authorization, global `dry_run` locks (`HTTP 409` on live resend/execute), Pydantic request validation, `GET /v1/auth/session`, `POST /v1/day2/pubsub`, deterministic workflows (`full_audit`, `sre_triage`, `smoke_detector`, `drift_check`, `finops`, `secops`), and static asset routes for `web/{index.html,styles.css,app.js}`.
+- **Web Console Tabs (7):** **Overview & Setup** (featuring the **Organization Projects Included in Solution** picker with **Load Org Projects**, search filter, Select All/Clear, and checkboxes backed by `GET /v1/projects?organization_id=...`), **Processes** (with project checkboxes for multi-project runs), **FinOps (Foundation)**, **Smoke Detector** (with horizon selector and SVG sparklines), **Reports & Results**, **Remediations**, and **Users & Essential Contacts**, plus header Google IAP auth badge, **Switch Google Account** (`/_gcp_iap/clear_login_cookie`), and auth gate banner (`#auth-gate-card`).
 
 ---
 
@@ -261,12 +267,12 @@ Each supported service has its own evaluator exporting `evaluate(snapshot, metri
 
 ## 6. MVP Boundaries & Production Extension Seams
 
-| Boundary | Current `v0.7.0` Behavior | Where to Plug In Production Logic |
+| Boundary | Current Behavior | Where to Plug In Production Logic |
 | :--- | :--- | :--- |
 | Console/API persistence | Process memory (`InMemoryStateStore` & `_OverrideMixin`). | Implement `PlatformStateStore` (`store.py`) on Cloud SQL or Firestore. |
-| Browser & service-account auth | Reads `X-Goog-Authenticated-User-Email` (assumes trusted IAP proxy). | Verify `X-Goog-IAP-JWT-Assertion` and Google OIDC JWT signatures in `server.py`. |
+| Browser & service-account auth | Cryptographic `X-Goog-IAP-JWT-Assertion` + Google OIDC Bearer verification (`auth.py`) with `--auth_mode=iap_strict` behind External LB + IAP. | Add Cloud Armor WAF policies or custom RBAC group sync from Cloud Identity if needed. |
 | Report delivery | Logs structured payload in `InMemoryAdminNotifier`. | Implement `AdminNotifier` (`gke_tools.py`) publishing to `ADMIN_REPORT_TOPIC` (Pub/Sub) + email/ChatOps/ITSM worker. |
 | FinOps billing actuals | Reference USD estimates (`reference_list_estimate_usd`) + fixture P95 metrics. | Join BigQuery Cloud Billing Export (FOCUS) and populate live Cloud Monitoring P95 metrics inside `GcpCloudAssetDataSource` / `KubernetesClusterDataSource`. |
 | Automated remediation execution | In-memory ledgers (`proposed_prs` → `pr_proposed`; `scheduled_patches` → `canary_plan_recorded`); `assisted_scale` and `cleanup_unattached_resource` downgrade to `notification_only`. | Replace ledger recording inside `GkeDay2Toolset` with authenticated Git provider PR, Cloud Deploy, OS Patch Management, and scaler clients. |
 | GKE cluster auth from Cloud Run | `KubernetesClusterDataSource` loads in-cluster config. | Authenticate to GKE API server with Google ADC over VPC egress or deploy in-cluster on GKE with Workload Identity. |
-| Pub/Sub push payload shape | Push subscription points to `/v1/day2/run`. | Add a dedicated `/v1/day2/pubsub` endpoint decoding base64 Pub/Sub envelopes. |
+| Pub/Sub push payload shape | Handled via `POST /v1/day2/pubsub` decoding base64 Pub/Sub envelopes (authenticated via `day2-adk-invoker` OIDC token). | Extend with dead-letter topic handling or Cloud Tasks retries if desired. |

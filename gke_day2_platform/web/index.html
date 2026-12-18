@@ -16,7 +16,9 @@
       <span id="active-scope-badge" class="badge badge-neutral">scope: --</span>
       <span id="active-mode-badge" class="badge badge-notify">mode: --</span>
       <span id="active-level-badge" class="badge badge-neutral">level: --</span>
+      <span id="auth-method-badge" class="badge badge-neutral">auth: --</span>
       <span id="current-user-label" class="user-pill">Not signed in</span>
+      <a id="iap-logout-link" class="btn hidden" href="/_gcp_iap/clear_login_cookie">Switch Google Account</a>
     </div>
   </header>
 
@@ -32,6 +34,14 @@
 
   <main class="container">
     <div id="status-banner" class="banner hidden" role="status"></div>
+    <section id="auth-gate-card" class="card auth-gate hidden" aria-live="polite">
+      <h2 id="auth-gate-title">Google Cloud Authentication Required</h2>
+      <p id="auth-gate-message" class="muted"></p>
+      <div class="actions">
+        <button id="auth-retry-btn" type="button" class="btn btn-primary">Sign in / Retry</button>
+        <a id="auth-switch-link" class="btn hidden" href="/_gcp_iap/clear_login_cookie">Switch Google Account</a>
+      </div>
+    </section>
 
     <section id="tab-setup" class="panel active">
       <div class="kpi-grid">

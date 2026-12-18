@@ -1,6 +1,36 @@
 output "runtime_url" {
-  description = "Internal Cloud Run URL for the ADK Day-2 Control Plane."
+  description = "Internal Cloud Run URL (blocked from direct public internet access when behind External LB + IAP)."
   value       = google_cloud_run_v2_service.day2_runtime.uri
+}
+
+output "public_lb_ip" {
+  description = "Reserved global IPv4 address for the External Application Load Balancer."
+  value       = var.enable_public_lb ? google_compute_global_address.day2_lb_ip[0].address : ""
+}
+
+output "ui_domain" {
+  description = "Domain configured on the External HTTPS Load Balancer SSL certificate."
+  value       = local.effective_ui_domain
+}
+
+output "public_ui_url" {
+  description = "Public HTTPS URL fronted by External Application Load Balancer and Google Cloud IAP."
+  value       = var.enable_public_lb ? "https://${local.effective_ui_domain}" : ""
+}
+
+output "iap_backend_service_name" {
+  description = "Backend service name protected by IAP."
+  value       = var.enable_public_lb ? google_compute_backend_service.day2_backend[0].name : ""
+}
+
+output "iap_expected_audience" {
+  description = "Expected IAP JWT aud claim for the External LB backend service."
+  value       = var.enable_public_lb ? "/projects/${data.google_project.current.number}/global/backendServices/${google_compute_backend_service.day2_backend[0].generated_id}" : ""
+}
+
+output "iap_service_agent" {
+  description = "Google-managed IAP service agent granted roles/run.invoker on Cloud Run."
+  value       = var.enable_public_lb ? "service-${data.google_project.current.number}@gcp-sa-iap.iam.gserviceaccount.com" : ""
 }
 
 output "observer_service_account" {

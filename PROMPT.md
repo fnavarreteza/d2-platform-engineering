@@ -55,10 +55,10 @@ manage users and project contact overrides, and manually handle remediations.
   - Fast routing & telemetry model (`FLASH_MODEL`): `gemini-2.5-flash`
   - Deep reasoning & risk model (`PRO_MODEL`): `gemini-2.5-pro`
 
-## Repository Layout (43 files)
+## Repository Layout (45 files)
 Create this standalone structure with no monorepo-specific import paths and no
 external frontend build toolchain or CDN dependencies (so the console loads
-cleanly behind `INGRESS_TRAFFIC_INTERNAL_ONLY` VPCs):
+cleanly behind IAP/External HTTPS Load Balancing or internal VPCs):
 
 .
 ├── README.md
@@ -73,6 +73,7 @@ cleanly behind `INGRESS_TRAFFIC_INTERNAL_ONLY` VPCs):
 ├── gke_day2_platform/
 │   ├── __init__.py
 │   ├── models.py
+│   ├── auth.py
 │   ├── store.py
 │   ├── cloud_resources.py
 │   ├── contacts.py
@@ -112,7 +113,8 @@ cleanly behind `INGRESS_TRAFFIC_INTERNAL_ONLY` VPCs):
 │       └── day2-ci.yml
 └── tests/
     ├── guardrails_test.py
-    └── agents_and_tools_test.py
+    ├── agents_and_tools_test.py
+    └── auth_and_lb_test.py
 
 ## Detailed Module Requirements
 
@@ -137,6 +139,8 @@ Use `from __future__ import annotations`, strict type hints, immutable
     `TIER_2 = "tier-2"`, `NON_PROD = "non-prod"`.
   - `UserRole(str, enum.Enum)`: `VIEWER = "viewer"`, `OPERATOR = "operator"`,
     `ADMIN = "admin"`.
+  - `AuthMode(str, enum.Enum)`: `IAP_STRICT = "iap_strict"`,
+    `IAP_HEADER = "iap_header"`, `DEV = "dev"`.
   - `ProcessStatus(str, enum.Enum)`: `QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`,
     `CANCELLED`.
   - `RemediationStatus(str, enum.Enum)`: `PENDING_REVIEW`, `APPROVED`,
@@ -160,7 +164,8 @@ Use `from __future__ import annotations`, strict type hints, immutable
     `max_blast_radius_ratio`, `min_confidence`, `scope_type`,
     `target_project_ids`, `organization_id`, `enabled_resource_types`,
     `default_project_id`, `contacts_mode`, `inventory_mode`, `security_mode`,
-    `telemetry_mode`), `ConsoleUser`, `ProcessRun` (`run_id`, `scope_type`,
+    `telemetry_mode`, `auth_mode`, `public_lb_enabled`), `AuthenticatedIdentity`,
+    `ConsoleUser`, `ProcessRun` (`run_id`, `scope_type`,
     `target_project_ids`, `organization_id`, `resource_types`, `cluster_name`,
     `workflow`, `execution_mode`, `status`, `initiated_by`, `started_at_utc`,
     `finished_at_utc`, `summary`, `finding_count`, `report_ids`),
@@ -382,7 +387,14 @@ Implement pure-Python deterministic metric forecasting across all 5 services:
   5. `secops_cve_agent` (`Pro`, attaching `propose_canary_patch_plan` and
      passing `SECURITY,TECHNICAL`)
 
-### 9. `gke_day2_platform/server.py` & `gke_day2_platform/web/`
+### 9. `gke_day2_platform/auth.py`, `gke_day2_platform/server.py` & `gke_day2_platform/web/`
+- `auth.py`: implement `GoogleAuthVerifier` verifying Google Cloud IAP JWT
+  assertions (`X-Goog-IAP-JWT-Assertion` against
+  `https://www.gstatic.com/iap/verify/public_key`, issuer
+  `https://cloud.google.com/iap`, and `IAP_EXPECTED_AUDIENCE` /
+  `IAP_PROJECT_NUMBER`), Google OIDC Bearer tokens (for Scheduler/PubSub), and
+  `iap_strict` / `iap_header` / `dev` modes (rejecting bare spoofed
+  `X-Goog-Authenticated-User-Email` headers in `iap_strict`).
 - CLI flags: `--mode` (`cli` | `server`), `--autonomy_level` (`L0`–`L3`),
   `--execution_mode` (`dry_run` | `notification_only` | `automatic`),
   `--scope_type` (`single_project` | `multi_project` | `folder` | `organization`),
@@ -391,14 +403,16 @@ Implement pure-Python deterministic metric forecasting across all 5 services:
   `--contacts_mode` (`memory` | `gcp`), `--security_mode` (`memory` |
   `baseline` | `gcp`), `--telemetry_mode` (`memory` | `gcp`),
   `--default_project_id` (fallback `GOOGLE_CLOUD_PROJECT`), `--dev_user_email`
-  (default `""`; fail closed with HTTP 401), `--prompt`, `--port` (default
-  `$PORT` or `8080`). Forward all backend mode flags in both `server` and `cli`
-  execution branches.
-- Fail-closed RBAC reading `X-Goog-Authenticated-User-Email` (stripping
-  `accounts.google.com:`), checking active user status, role (`viewer` /
-  `operator` / `admin`), and non-admin `assigned_projects`.
+  (default `""`; fail closed with HTTP 401), `--auth_mode` (`iap_strict` |
+  `iap_header` | `dev`), `--iap_expected_audience`, `--iap_project_number`,
+  `--oidc_expected_audience`, `--allowed_oidc_emails`, `--bootstrap_admin_email`,
+  `--invoker_sa_email`, `--auto_provision_iap_viewer`, `--public_lb_enabled`,
+  `--prompt`, `--port` (default `$PORT` or `8080`). Forward all backend mode
+  flags in both `server` and `cli` execution branches.
+- Fail-closed RBAC backed by `GoogleAuthVerifier`, checking active user status,
+  role (`viewer` / `operator` / `admin`), and non-admin `assigned_projects`.
 - REST endpoints: `GET /`, `/static/styles.css`, `/static/app.js`,
-  `GET /healthz`, `GET /v1/me`, `GET/PATCH /v1/settings`,
+  `GET /healthz`, `GET /v1/auth/session`, `GET /v1/me`, `GET/PATCH /v1/settings`,
   `GET /v1/scope/preview`,
   `GET /v1/projects` (accepting optional `?organization_id=&folder_id=` to
   discover active org/folder projects and return `selected_project_ids` plus
@@ -415,10 +429,12 @@ Implement pure-Python deterministic metric forecasting across all 5 services:
   `GET /v1/audit`, `GET /v1/remediations`,
   `POST /v1/remediations/{id}/{approve,execute,reject}` (HTTP 409 for live
   execute while global mode is `dry_run`), `GET/POST /v1/users`,
-  `PATCH/DELETE /v1/users/{id}` (HTTP 409 on self-delete), `POST /v1/day2/run`.
+  `PATCH/DELETE /v1/users/{id}` (HTTP 409 on self-delete), `POST /v1/day2/run`,
+  `POST /v1/day2/pubsub`.
 - Zero-CDN 7-tab static console using safe DOM APIs (`createElement`,
   `textContent`, and `createElementNS` for inline SVG sparklines—never
-  `innerHTML` with API data): **Overview & Setup** (with an **Organization
+  `innerHTML` with API data), Google IAP auth badge, **Switch Google Account**
+  (`/_gcp_iap/clear_login_cookie`), and auth gate card (`#auth-gate-card`): **Overview & Setup** (with an **Organization
   Projects Included in Solution** picker featuring GCP Organization ID + Load
   Org Projects, live filter, Select All/Clear, selected counter, and checkboxes
   selecting which organization projects belong to the solution, plus a dropdown
@@ -451,12 +467,20 @@ Implement pure-Python deterministic metric forecasting across all 5 services:
   the host project, conditionally for extra `target_project_ids`, conditionally
   on `folders/${var.folder_id}` plus `roles/resourcemanager.folderViewer`, and
   conditionally at the org root plus `roles/resourcemanager.organizationViewer`),
-  and `day2-adk-invoker` (`roles/run.invoker`). Set
-  `GOOGLE_GENAI_USE_VERTEXAI = "true"`, validate and pass `scope_type`,
-  `target_project_ids`, `folder_id`, `organization_id`, `resource_types`,
-  `autonomy_level`, `execution_mode`, `cluster_mode`, `inventory_mode`,
-  `contacts_mode`, `security_mode`, and `telemetry_mode` to Cloud Run v2, and
-  pin the daily Cloud Scheduler audit payload to `execution_mode = "notification_only"`.
+  and `day2-adk-invoker` (`roles/run.invoker`). Expose the public UI via a
+  Global External HTTPS Application Load Balancer (`EXTERNAL_MANAGED`) +
+  Serverless NEG + Google Cloud IAP (`enable_public_lb = true`, managed SSL
+  cert, HTTP-to-HTTPS redirect, `roles/iap.httpsResourceAccessor`, and
+  `roles/run.invoker` for `service-<PROJECT_NUMBER>@gcp-sa-iap.iam.gserviceaccount.com`)
+  while locking Cloud Run ingress to `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER`
+  (never exposing `*.run.app` directly). Set `GOOGLE_GENAI_USE_VERTEXAI = "true"`,
+  validate and pass `scope_type`, `target_project_ids`, `folder_id`,
+  `organization_id`, `resource_types`, `autonomy_level`, `execution_mode`,
+  `cluster_mode`, `inventory_mode`, `contacts_mode`, `security_mode`,
+  `telemetry_mode`, `auth_mode`, `bootstrap_admin_email`, and
+  `auto_provision_iap_viewer` to Cloud Run v2, point Pub/Sub push to
+  `/v1/day2/pubsub`, and pin the daily Cloud Scheduler audit payload to
+  `execution_mode = "notification_only"`.
 - `pipelines/` & CI: slim Python 3.12 `Dockerfile` copying all of
   `gke_day2_platform/`; split `cloudbuild-build.yaml` (initial build/push before
   full `terraform apply`) from `cloudbuild-deploy.yaml` (subsequent redeploys
@@ -471,7 +495,10 @@ Implement pure-Python deterministic metric forecasting across all 5 services:
   `tier-0` PR, `L3` canary plan, and unfixable CVE routing), all 5 FinOps
   Foundation service evaluators (including idle GCE VM, underutilized GPU, and
   capped savings), Smoke Detector trend/spike/healthy forecasting, 5-branch ADK
-  wiring, org-wide contact isolation, RBAC (`401`/`403`), and FastAPI endpoints.
+  wiring, org-wide contact isolation, RBAC (`401`/`403`), and FastAPI endpoints,
+  plus `auth_and_lb_test.py` (`iap_strict` spoofed header rejection, IAP JWT &
+  OIDC verification, `bootstrap_admin_emails`, `auto_provision_iap_viewer`,
+  `/v1/auth/session`, `/v1/day2/pubsub`).
 - Docs: include `README.md`, `PROMPT.md`, `SPEC.md`, `DEPLOYMENT_GUIDE.md`, and
   `MODULES_GUIDE.md` explaining the solution's purpose and every file/module.
 
@@ -479,11 +506,10 @@ Implement pure-Python deterministic metric forecasting across all 5 services:
 1. Run `pytest -v tests/`.
 2. Run `opa check policies/day2_guardrails.rego`.
 3. Run `terraform -chdir=terraform fmt -check && terraform -chdir=terraform init -backend=false && terraform -chdir=terraform validate`.
-4. List remaining production hardening items honestly (IAP/OIDC cryptographic JWT
-   verification, persistent Cloud SQL/Firestore `PlatformStateStore`, Pub/Sub +
-   email fan-out delivery worker, Cloud Billing BigQuery FOCUS export actuals
-   replacing `reference_list_estimate_usd`, live point-in-time P95 snapshot
-   metrics, external Git PR / Cloud Deploy / OS Patch / scaler executors
-   replacing in-memory ledgers, Pub/Sub push decoder endpoint, and Cloud
-   Run-to-GKE ADC auth).
+4. List remaining production hardening items honestly (persistent Cloud
+   SQL/Firestore `PlatformStateStore`, Pub/Sub + email fan-out delivery worker,
+   Cloud Billing BigQuery FOCUS export actuals replacing
+   `reference_list_estimate_usd`, live point-in-time P95 snapshot metrics,
+   external Git PR / Cloud Deploy / OS Patch / scaler executors replacing
+   in-memory ledgers, and Cloud Run-to-GKE ADC auth).
 ```

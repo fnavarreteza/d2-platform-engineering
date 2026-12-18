@@ -887,6 +887,7 @@
     $('contacts-refresh-btn').addEventListener('click', () => loadContacts().catch((e) => showBanner(e.message, true)));
     $('contacts-project').addEventListener('change', () => loadContacts().catch((e) => showBanner(e.message, true)));
     $('report-close-detail').addEventListener('click', () => $('report-detail-card').classList.add('hidden'));
+    $('auth-retry-btn').addEventListener('click', () => window.location.reload());
 
     $('settings-form').addEventListener('submit', async (ev) => {
       ev.preventDefault();
@@ -999,15 +1000,61 @@
     });
   }
 
+  function authMethodLabel(method) {
+    if (method === 'iap_jwt') return 'auth: Google IAP (JWT)';
+    if (method === 'google_oidc') return 'auth: Google OIDC';
+    if (method === 'iap_header') return 'auth: IAP Header';
+    if (method === 'dev_fallback') return 'auth: Local Dev';
+    return 'auth: --';
+  }
+
+  function showAuthGate(title, message, switchUrl = '') {
+    $('auth-gate-title').textContent = title;
+    $('auth-gate-message').textContent = message;
+    const switchLink = $('auth-switch-link');
+    if (switchUrl) {
+      switchLink.href = switchUrl;
+      switchLink.classList.remove('hidden');
+    } else {
+      switchLink.classList.add('hidden');
+    }
+    $('auth-gate-card').classList.remove('hidden');
+    document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
+  }
+
   async function init() {
     wireEvents();
     try {
-      state.me = await api('/v1/me');
+      const session = await api('/v1/auth/session');
+      $('auth-method-badge').textContent = authMethodLabel(session.auth_method);
+      const logoutLink = $('iap-logout-link');
+      if (session.iap_logout_url) {
+        logoutLink.href = session.iap_logout_url;
+        logoutLink.classList.remove('hidden');
+      } else {
+        logoutLink.classList.add('hidden');
+      }
+      if (!session.authorized || !session.user) {
+        $('current-user-label').textContent = session.email ? `${session.email} (unauthorized)` : 'Unauthorized';
+        showAuthGate(
+          'Google Account Not Authorized for Console',
+          `Signed in as ${session.email || 'unknown Google account'}, but this account is not yet enabled in the Day-2 Console RBAC directory. Ask an admin to add ${session.email || 'your email'} under Users & Essential Contacts (or set bootstrap_admin_email / auto_provision_iap_viewer).`,
+          session.iap_logout_url || ''
+        );
+        return;
+      }
+      $('auth-gate-card').classList.add('hidden');
+      state.me = session.user;
       $('current-user-label').textContent = `${state.me.display_name} (${state.me.role})`;
       applyRoleVisibility();
       await refreshAll();
     } catch (err) {
+      $('auth-method-badge').textContent = 'auth: unauthenticated';
       $('current-user-label').textContent = 'Unauthenticated';
+      showAuthGate(
+        'Google Cloud Sign-In Required',
+        `Unable to establish an authenticated Google Cloud IAP session (${err.message}). If this deployment sits behind the External HTTPS Load Balancer, click Sign in / Retry to authenticate with your Google account.`
+      );
       showBanner(`Unable to load console: ${err.message}`, true);
     }
   }
