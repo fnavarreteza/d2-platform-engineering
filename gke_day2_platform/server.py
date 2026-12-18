@@ -1507,6 +1507,11 @@ def build_fastapi_app(
     norm_folder = cloud_resources.normalize_folder_id(folder_id)
 
     if norm_org:
+      if user.role != models.UserRole.ADMIN:
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='Only admin users may query arbitrary organization_id scopes.',
+        )
       try:
         discovered = toolset.scope_resolver.resolve_projects(
             models.EvaluationScope(
@@ -1516,8 +1521,29 @@ def build_fastapi_app(
         )
       except ValueError as exc:
         raise fastapi.HTTPException(status_code=422, detail=str(exc)) from exc
+      except Exception as exc:  # pylint: disable=broad-exception-caught
+        logging.warning(
+            'Organization project discovery failed for org=%s: %s',
+            norm_org,
+            exc,
+        )
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail=(
+                f'Unable to list projects in organization {norm_org}. '
+                'Ensure Cloud Run runs with --inventory_mode=gcp and grant '
+                'least-privilege read-only roles/cloudasset.viewer and '
+                'roles/resourcemanager.organizationViewer to the observer '
+                'service account on that organization.'
+            ),
+        ) from exc
       all_ids = sorted(discovered)
     elif norm_folder:
+      if user.role != models.UserRole.ADMIN:
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='Only admin users may query arbitrary folder_id scopes.',
+        )
       try:
         discovered = toolset.scope_resolver.resolve_projects(
             models.EvaluationScope(
@@ -1527,6 +1553,22 @@ def build_fastapi_app(
         )
       except ValueError as exc:
         raise fastapi.HTTPException(status_code=422, detail=str(exc)) from exc
+      except Exception as exc:  # pylint: disable=broad-exception-caught
+        logging.warning(
+            'Folder project discovery failed for folder=%s: %s',
+            norm_folder,
+            exc,
+        )
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail=(
+                f'Unable to list projects in folder {norm_folder}. '
+                'Ensure Cloud Run runs with --inventory_mode=gcp and grant '
+                'least-privilege read-only roles/cloudasset.viewer and '
+                'roles/resourcemanager.folderViewer to the observer service '
+                'account on that folder.'
+            ),
+        ) from exc
       all_ids = sorted(discovered)
     else:
       org_discovered: tuple[str, ...] = ()
@@ -1538,11 +1580,21 @@ def build_fastapi_app(
                   organization_id=scope_cfg.organization_id,
               )
           )
-        except ValueError:
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+          logging.warning(
+              'Default organization project discovery failed for org=%s: %s',
+              scope_cfg.organization_id,
+              exc,
+          )
           org_discovered = ()
+      try:
+        available_projects = toolset.scope_resolver.list_available_projects()
+      except Exception as exc:  # pylint: disable=broad-exception-caught
+        logging.warning('list_available_projects failed: %s', exc)
+        available_projects = ()
       all_ids = sorted(
           set(org_discovered)
-          | set(toolset.scope_resolver.list_available_projects())
+          | set(available_projects)
           | set(toolset.contacts_resolver.list_projects())
           | set(scope_cfg.target_project_ids)
           | set(cluster_map)

@@ -1,6 +1,6 @@
 # Technical Specification: Multi-Service GCP Day-2 Agentic Engineering Platform (Gemini + Google ADK)
 
-- **Version:** 0.8.2
+- **Version:** 0.8.3
 - **Status:** Draft — Sanitized Reference Blueprint
 - **Target Scope:** Existing **GKE**, **Cloud Run**, **Cloud SQL**, **GCE**, **Dataproc**, and **Vertex AI** workloads across a single GCP project (`single_project`), multiple explicit projects (`multi_project`, selectable via organization project checkboxes in the UI), a GCP folder (`folder`), or an entire GCP organization (`organization`) — with **no GKE cluster required at deploy time** and **zero default GCP service accounts** (dedicated `day2-adk-builder`, `day2-adk-observer`, and `day2-adk-invoker` SAs)
 - **Core Stack:** Python 3.12, Gemini (`gemini-2.5-flash`, `gemini-2.5-pro`), Google Agent Development Kit (ADK), Google Cloud Asset Inventory v1 (`google-cloud-asset>=4.5.0`), Google Cloud Essential Contacts v1 (`google-cloud-essential-contacts>=1.15.0`), Security Command Center v1 (`google-cloud-securitycenter>=1.48.0`), Artifact Analysis (`google-cloud-containeranalysis>=2.23.0`), Cloud Monitoring v3 (`google-cloud-monitoring>=2.32.0`), FastAPI, vanilla HTML/CSS/JS management console, Open Policy Agent (OPA / Rego), Terraform, Google Cloud Run v2, Pub/Sub, Cloud Scheduler
@@ -359,6 +359,7 @@ Official `google.cloud.essentialcontacts.v1.NotificationCategory` values support
 - **`v0.8.0` (Dark Platform Engineering Cockpit UI & Redeploy Guide):** Redesigned the zero-CDN console into a dark Platform Engineering Cockpit with a left vertical icon navigation rail, DORA-style metric tiles, 6-service health strip, pure-SVG honeycomb health heatmaps, dual pure-SVG vulnerability/posture donut charts, compact pipeline executions table, and added `REDEPLOY_GUIDE.md`.
 - **`v0.8.1` (Cloud Shell-Hardened Deployment & Safe Redeploys):** Switched `pipelines/cloudbuild-deploy.yaml` to `gcloud run services update --image=...` so redeploys never wipe Terraform-managed Cloud Run args (`--bootstrap_admin_email`, `--scope_type`, `--execution_mode`, env vars), and added `scripts/deploy.sh` with Cloud Shell/`gcloud` preflight verification (`--check`), automatic regional staging bucket + builder IAM provisioning (removing `terraform output` fragility), `-parallelism=1` Terraform safeguards in Cloud Shell, approval prompts, and post-deploy verification/rollback.
 - **`v0.8.2` (Full-Screen Login Page Gate):** Added a dedicated dark full-screen Login Page (`#login-screen`) displayed before entering the Platform Engineering Cockpit, showing live Google Cloud IAP session verification, verified user identity/role, **Enter Platform** / **Sign in with Google Cloud**, **Switch Google Account** (`/_gcp_iap/clear_login_cookie`), and a topbar **Login Page** return button.
+- **`v0.8.3` (Admin-Scoped Org/Folder Discovery Hardening):** Restricted ad-hoc `GET /v1/projects?organization_id=...` and `?folder_id=...` discovery queries to `admin` users (`HTTP 403` for non-admins) and handled Cloud Asset Inventory permission errors gracefully without exposing raw `HTTP 500` stack traces.
 
 ### Remaining Production Hardening Backlog
 
