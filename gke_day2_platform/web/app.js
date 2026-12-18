@@ -5,6 +5,7 @@
     me: null,
     session: null,
     entered: false,
+    persona: 'all',
     projects: [],
     selectedProjectIds: [],
     settings: null,
@@ -1143,6 +1144,8 @@
       const statusText = hasCrit ? 'Action Needed' : (hasWarn ? 'Degraded' : 'Healthy');
 
       const tile = el('article', 'service-slo-tile');
+      tile.title = `Inspect ${labels[svc]} details`;
+      tile.addEventListener('click', () => openServiceInspector(svc, labels[svc]));
       const head = el('div', 'service-slo-head');
       head.append(el('span', 'service-slo-name', labels[svc]), el('span', '', `${svcSec.length} sec · ${svcSmoke.length} fc`));
       const row = el('div', 'service-slo-status');
@@ -1252,6 +1255,192 @@
       topPosture.appendChild(row);
     });
     if (!topPosture.childNodes.length) topPosture.appendChild(el('span', 'muted', 'No posture baseline violations.'));
+
+    // Update Platform Maturity Scorecards (Bronze / Silver / Gold)
+    const setScorecard = (key, scorePct, metaText) => {
+      const tier = scorePct >= 85 ? 'Gold' : (scorePct >= 60 ? 'Silver' : 'Bronze');
+      const badgeCls = scorePct >= 85 ? 'badge badge-ok' : (scorePct >= 60 ? 'badge badge-dry' : 'badge badge-danger');
+      const barCls = scorePct >= 85 ? 'bar-good' : (scorePct >= 60 ? 'bar-warn' : 'bar-bad');
+      const widthCls = scorePct >= 95 ? 'w-100' : (scorePct >= 85 ? 'w-90' : (scorePct >= 70 ? 'w-75' : (scorePct >= 45 ? 'w-50' : (scorePct >= 20 ? 'w-25' : 'w-0'))));
+      const badge = $(`sc-badge-${key}`);
+      if (badge) { badge.textContent = `${tier} · ${scorePct}%`; badge.className = badgeCls; }
+      const bar = $(`sc-bar-${key}`);
+      if (bar) { bar.className = `scorecard-bar ${barCls} ${widthCls}`; }
+      const meta = $(`sc-meta-${key}`);
+      if (meta) { meta.textContent = metaText; }
+    };
+
+    const sreScore = Math.max(15, 100 - (Number(smk.imminent_count || 0) * 30) - (Number(smk.warning_count || 0) * 12));
+    setScorecard('sre', sreScore, `${smk.imminent_count || 0} imminent · ${smk.warning_count || 0} warning`);
+    setScorecard('finops', Math.round(compPct), `${Math.round(compPct)}% labels · $${Number(fin.total_estimated_monthly_savings_usd || 0).toFixed(0)}/mo est.`);
+    const secScore = Math.max(10, 100 - (expCount * 35) - (critCount * 20) - (Number(bySev.HIGH || 0) * 8));
+    setScorecard('secops', secScore, `${critCount} crit · ${expCount} exploited · ${fixablePct}% fixable`);
+    const govScore = (state.session && state.session.auth_method === 'iap_jwt' ? 50 : 35) + (pendingRem === 0 ? 50 : Math.max(20, 50 - pendingRem * 5));
+    setScorecard('gov', Math.min(100, govScore), `${pendingRem} pending · ${state.reports.length} reports`);
+
+    // Latest Executive PDF link in Persona Bar
+    const latestPdf = $('cockpit-latest-pdf-link');
+    if (latestPdf) {
+      if (state.processes.length) {
+        const newest = state.processes[0];
+        latestPdf.href = newest.pdf_report_url || `/v1/processes/${encodeURIComponent(newest.run_id)}/report.pdf`;
+        latestPdf.setAttribute('download', `day2-run-${newest.run_id}-report.pdf`);
+        latestPdf.classList.remove('hidden');
+      } else {
+        latestPdf.classList.add('hidden');
+      }
+    }
+
+    // Apply Persona highlight
+    document.querySelectorAll('.scorecard-card').forEach((card) => {
+      card.classList.toggle('persona-highlight', state.persona !== 'all' && card.dataset.domain === state.persona);
+    });
+  }
+
+  function switchTab(tabName) {
+    const btn = document.querySelector(`.tab[data-tab="${tabName}"]`);
+    if (!btn) return;
+    document.querySelectorAll('.tab').forEach((b) => b.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
+    btn.classList.add('active');
+    const panel = $(`tab-${tabName}`);
+    if (panel) panel.classList.add('active');
+  }
+
+  function closeInspector() {
+    $('inspector-drawer').classList.add('hidden');
+    $('inspector-backdrop').classList.add('hidden');
+  }
+
+  function openServiceInspector(svcKey, svcLabel) {
+    const secFindings = (state.security && state.security.findings) ? state.security.findings.filter((f) => f.resource_type === svcKey) : [];
+    const finItems = (state.finops && state.finops.assessments) ? state.finops.assessments.filter((a) => a.resource_type === svcKey) : [];
+    const smkItems = (state.smoke && state.smoke.forecasts) ? state.smoke.forecasts.filter((f) => f.resource_type === svcKey) : [];
+
+    $('drawer-kind-badge').textContent = 'GCP Service Inspector';
+    $('drawer-title').textContent = svcLabel;
+    $('drawer-subtitle').textContent = `${secFindings.length} security finding(s) · ${finItems.length} FinOps item(s) · ${smkItems.length} Smoke forecast(s)`;
+
+    const body = $('drawer-body');
+    body.replaceChildren();
+
+    const makeSec = (title, lines) => {
+      const box = el('div', 'drawer-section');
+      box.appendChild(el('div', 'drawer-section-title', title));
+      if (!lines.length) {
+        box.appendChild(el('div', 'muted', 'No active items for this service.'));
+      } else {
+        lines.slice(0, 5).forEach((txt) => box.appendChild(el('div', '', txt)));
+      }
+      return box;
+    };
+
+    body.append(
+      makeSec('CVEs & Security Posture', secFindings.map((f) => `[${f.severity}] ${f.finding_id} — ${f.project_id}/${f.resource_name}`)),
+      makeSec('FinOps Optimization', finItems.map((a) => `${a.rule_id}: $${Number(a.estimated_monthly_savings_usd || 0).toFixed(0)}/mo — ${a.summary}`)),
+      makeSec('Smoke Detector Forecasts', smkItems.map((f) => `[${f.status}] ${f.resource_name}: ${f.metric_name} (ETA ${f.eta_hours ?? '--'}h)`))
+    );
+
+    const actions = $('drawer-actions');
+    actions.replaceChildren();
+    const goSec = el('button', 'btn btn-sm', 'Open in Security');
+    goSec.type = 'button';
+    goSec.addEventListener('click', () => {
+      $('sec-filter-service').value = svcKey;
+      closeInspector();
+      switchTab('security');
+      loadSecurity().catch((e) => showBanner(e.message, true));
+    });
+    const goFin = el('button', 'btn btn-sm', 'Open in FinOps');
+    goFin.type = 'button';
+    goFin.addEventListener('click', () => {
+      $('finops-filter-service').value = svcKey;
+      closeInspector();
+      switchTab('finops');
+      loadFinops().catch((e) => showBanner(e.message, true));
+    });
+    const goSmk = el('button', 'btn btn-sm', 'Open in Smoke');
+    goSmk.type = 'button';
+    goSmk.addEventListener('click', () => {
+      $('smoke-filter-service').value = svcKey;
+      closeInspector();
+      switchTab('smoke');
+      loadSmokeDetector().catch((e) => showBanner(e.message, true));
+    });
+    actions.append(goSec, goFin, goSmk);
+
+    $('inspector-backdrop').classList.remove('hidden');
+    $('inspector-drawer').classList.remove('hidden');
+  }
+
+  function buildCommandItems() {
+    const items = [
+      { label: 'Go to Platform Engineering Cockpit', sub: 'Navigation', action: () => switchTab('cockpit') },
+      { label: 'Go to Setup & Scope', sub: 'Navigation', action: () => switchTab('setup') },
+      { label: 'Go to Runs & PDF Reports', sub: 'Navigation', action: () => switchTab('processes') },
+      { label: 'Go to FinOps Foundation', sub: 'Navigation', action: () => switchTab('finops') },
+      { label: 'Go to Smoke Detector', sub: 'Navigation', action: () => switchTab('smoke') },
+      { label: 'Go to Security (CVEs & Patching)', sub: 'Navigation', action: () => switchTab('security') },
+      { label: 'Go to Reports & Audit', sub: 'Navigation', action: () => switchTab('reports') },
+      { label: 'Go to Manual Remediations', sub: 'Navigation', action: () => switchTab('remediations') },
+      { label: 'Go to Users & Essential Contacts', sub: 'Navigation', action: () => switchTab('users') },
+    ];
+    if (hasRole('operator')) {
+      items.push(
+        { label: 'Action: Run Full Day-2 Audit', sub: 'Workflow', action: () => $('cockpit-quick-audit-btn').click() },
+        { label: 'Action: Run CVE & Patch Scan', sub: 'Workflow', action: () => $('sec-dispatch-btn').click() },
+        { label: 'Action: Run FinOps Assessment', sub: 'Workflow', action: () => $('finops-dispatch-btn').click() },
+        { label: 'Action: Run Smoke Detector Forecast', sub: 'Workflow', action: () => $('smoke-dispatch-btn').click() }
+      );
+    }
+    if (state.processes.length) {
+      const latest = state.processes[0];
+      items.push({
+        label: `Download Executive PDF (${latest.run_id})`,
+        sub: 'PDF Report',
+        action: () => { window.location.href = latest.pdf_report_url || `/v1/processes/${encodeURIComponent(latest.run_id)}/report.pdf`; },
+      });
+    }
+    (state.security && state.security.findings ? state.security.findings : []).slice(0, 12).forEach((f) => {
+      items.push({
+        label: `${f.finding_id} — ${f.project_id}/${f.resource_name}`,
+        sub: `Security · ${f.severity}`,
+        action: () => { switchTab('security'); openSecurityPatch(f); },
+      });
+    });
+    return items;
+  }
+
+  function renderCommandPalette(query = '') {
+    const q = query.trim().toLowerCase();
+    const list = $('cmd-results');
+    list.replaceChildren();
+    const matched = buildCommandItems().filter((it) => !q || it.label.toLowerCase().includes(q) || it.sub.toLowerCase().includes(q));
+    if (!matched.length) {
+      list.appendChild(el('div', 'muted', 'No matching commands, tabs, or findings.'));
+      return;
+    }
+    matched.slice(0, 14).forEach((it) => {
+      const btn = el('button', 'cmd-item');
+      btn.type = 'button';
+      btn.append(el('span', '', it.label), el('span', 'cmd-item-sub', it.sub));
+      btn.addEventListener('click', () => {
+        closeCommandPalette();
+        it.action();
+      });
+      list.appendChild(btn);
+    });
+  }
+
+  function openCommandPalette() {
+    $('cmd-palette').classList.remove('hidden');
+    $('cmd-input').value = '';
+    renderCommandPalette('');
+    $('cmd-input').focus();
+  }
+
+  function closeCommandPalette() {
+    $('cmd-palette').classList.add('hidden');
   }
 
   async function refreshAll() {
@@ -1275,6 +1464,11 @@
     ];
     const settled = await Promise.allSettled(loaders.map(([, fn]) => fn()));
     renderCockpit();
+    const synced = $('last-synced-badge');
+    if (synced) {
+      const now = new Date();
+      synced.textContent = `Synced ${now.toTimeString().slice(0, 5)}`;
+    }
     const errors = [];
     settled.forEach((res, idx) => {
       if (res.status === 'rejected') {
@@ -1423,6 +1617,36 @@
     $('report-close-detail').addEventListener('click', () => $('report-detail-card').classList.add('hidden'));
     $('auth-retry-btn').addEventListener('click', () => window.location.reload());
     $('cockpit-refresh-btn').addEventListener('click', () => refreshAll().catch((e) => showBanner(e.message, true)));
+    $('cmd-palette-btn').addEventListener('click', openCommandPalette);
+    $('cmd-close-btn').addEventListener('click', closeCommandPalette);
+    $('cmd-palette').addEventListener('click', (ev) => {
+      if (ev.target === $('cmd-palette')) closeCommandPalette();
+    });
+    $('cmd-input').addEventListener('input', (ev) => renderCommandPalette(ev.target.value));
+    document.addEventListener('keydown', (ev) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
+        ev.preventDefault();
+        if ($('cmd-palette').classList.contains('hidden')) openCommandPalette();
+        else closeCommandPalette();
+      } else if (ev.key === 'Escape') {
+        closeCommandPalette();
+        closeInspector();
+      }
+    });
+    $('drawer-close-btn').addEventListener('click', closeInspector);
+    $('inspector-backdrop').addEventListener('click', closeInspector);
+    document.querySelectorAll('.persona-pill').forEach((pill) => {
+      pill.addEventListener('click', () => {
+        document.querySelectorAll('.persona-pill').forEach((p) => p.classList.remove('active'));
+        pill.classList.add('active');
+        state.persona = pill.dataset.persona || 'all';
+        renderCockpit();
+      });
+    });
+    document.querySelectorAll('[data-jump-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.jumpTab));
+    });
+    $('cockpit-quick-cve-btn').addEventListener('click', () => $('sec-dispatch-btn').click());
     $('cockpit-quick-audit-btn').addEventListener('click', async () => {
       try {
         const run = await api('/v1/processes', { method: 'POST', body: JSON.stringify({ workflow: 'full_audit' }) });

@@ -1,6 +1,6 @@
 # Technical Specification: Multi-Service GCP Day-2 Agentic Engineering Platform (Gemini + Google ADK)
 
-- **Version:** 0.9.1
+- **Version:** 0.10.0
 - **Status:** Draft — Sanitized Reference Blueprint
 - **Target Scope:** Existing **GKE**, **Cloud Run**, **Cloud SQL**, **GCE**, **Dataproc**, and **Vertex AI** workloads across a single GCP project (`single_project`), multiple explicit projects (`multi_project`, selectable via organization project checkboxes in the UI), a GCP folder (`folder`), or an entire GCP organization (`organization`) — with **no GKE cluster required at deploy time** and **zero default GCP service accounts** (dedicated `day2-adk-builder`, `day2-adk-observer`, and `day2-adk-invoker` SAs)
 - **Core Stack:** Python 3.12, Gemini (`gemini-2.5-flash`, `gemini-2.5-pro`), Google Agent Development Kit (ADK), Google Cloud Asset Inventory v1 (`google-cloud-asset>=4.5.0`), Google Cloud Essential Contacts v1 (`google-cloud-essential-contacts>=1.15.0`), Security Command Center v1 (`google-cloud-securitycenter>=1.48.0`), Artifact Analysis (`google-cloud-containeranalysis>=2.23.0`), Cloud Monitoring v3 (`google-cloud-monitoring>=2.32.0`), FastAPI, vanilla HTML/CSS/JS management console, Open Policy Agent (OPA / Rego), Terraform, Google Cloud Run v2, Pub/Sub, Cloud Scheduler
@@ -363,6 +363,7 @@ Official `google.cloud.essentialcontacts.v1.NotificationCategory` values support
 - **`v0.8.4` (Per-Project Cloud Asset Inventory Resilience):** Handled per-project `PermissionDenied` / API errors gracefully in `GcpCloudAssetDataSource.get_resources()` so a single restricted or API-disabled project in a multi-project organization scope logs a warning and is skipped instead of causing an `HTTP 500`.
 - **`v0.9.0` (Executive & SRE Lead PDF Run Reports):** Added `gke_day2_platform/pdf_report.py` (`reportlab`) and `GET /v1/processes/{run_id}/report.pdf` generating boardroom-ready Executive + SRE Lead multi-page PDF reports (KPI callouts, risk posture, domain/project breakdown, severity-prioritized technical findings register, remediation/patch queue, and Essential Contacts governance trail), enriched `/v1/processes` with finding counts and severity breakdowns, and added **Findings Qty** badges + **Download PDF** links to the Runs tab and Cockpit.
 - **`v0.9.1` (Dedicated Security — CVEs & Patching Tab):** Added a dedicated **Security** sidebar tab (`#tab-security`) separating the **CVE & Patching Queue** (with service/severity/patchable filters, CVSS/priority scoring, package patch versions, exploit/exposure badges, YAML patch inspector, and one-click CVE scan trigger) from **Security Posture Baselines** and general resource discovery.
+- **`v0.10.0` (IDP Platform Engineering Cockpit UX):** Added a `Ctrl+K` Global Command Palette, Persona View Presets (`Unified Cockpit`, `Executive`, `SRE Lead`, `FinOps`, `SecOps`), 4 actionable Bronze/Silver/Gold Platform Maturity Scorecards, a slide-over Contextual Service Inspector Drawer for all 6 GCP services, and a live topbar data freshness indicator.
 
 ### Remaining Production Hardening Backlog
 

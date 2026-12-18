@@ -103,6 +103,11 @@
           </div>
         </div>
         <div class="topbar-meta">
+          <button id="cmd-palette-btn" type="button" class="btn btn-sm cmd-trigger" title="Open Command Palette (Ctrl+K)">
+            <span>Search / Actions</span>
+            <kbd class="kbd-chip">Ctrl+K</kbd>
+          </button>
+          <span id="last-synced-badge" class="badge badge-neutral">Synced --</span>
           <span id="active-scope-badge" class="badge badge-neutral">scope: --</span>
           <span id="active-mode-badge" class="badge badge-notify">mode: --</span>
           <span id="active-level-badge" class="badge badge-neutral">level: --</span>
@@ -127,6 +132,67 @@
 
         <!-- TAB 1: PLATFORM ENGINEERING COCKPIT -->
         <section id="tab-cockpit" class="panel active">
+          <div class="persona-bar" role="region" aria-label="Persona View Presets">
+            <div class="persona-pills" role="tablist" aria-label="Cockpit Persona">
+              <button type="button" class="persona-pill active" data-persona="all">Unified Cockpit</button>
+              <button type="button" class="persona-pill" data-persona="executive">Executive (C-Level)</button>
+              <button type="button" class="persona-pill" data-persona="sre">SRE Lead</button>
+              <button type="button" class="persona-pill" data-persona="finops">FinOps</button>
+              <button type="button" class="persona-pill" data-persona="secops">SecOps / CVEs</button>
+            </div>
+            <div class="persona-actions">
+              <a id="cockpit-latest-pdf-link" class="btn btn-sm hidden" href="#">Latest Executive PDF</a>
+              <button id="cockpit-quick-cve-btn" type="button" class="btn btn-sm" data-requires="operator">Run CVE Scan</button>
+            </div>
+          </div>
+
+          <section id="cockpit-scorecards" class="scorecard-strip" aria-label="Platform Maturity Scorecards">
+            <article class="scorecard-card" data-domain="sre">
+              <div class="scorecard-head">
+                <span class="scorecard-title">Reliability &amp; SLOs</span>
+                <span id="sc-badge-sre" class="badge badge-neutral">--</span>
+              </div>
+              <div class="scorecard-bar-track"><div id="sc-bar-sre" class="scorecard-bar bar-good"></div></div>
+              <div class="scorecard-foot">
+                <span id="sc-meta-sre" class="muted">--</span>
+                <button type="button" class="link-btn" data-jump-tab="smoke">Inspect Smoke &rarr;</button>
+              </div>
+            </article>
+            <article class="scorecard-card" data-domain="finops">
+              <div class="scorecard-head">
+                <span class="scorecard-title">FinOps Maturity</span>
+                <span id="sc-badge-finops" class="badge badge-neutral">--</span>
+              </div>
+              <div class="scorecard-bar-track"><div id="sc-bar-finops" class="scorecard-bar bar-good"></div></div>
+              <div class="scorecard-foot">
+                <span id="sc-meta-finops" class="muted">--</span>
+                <button type="button" class="link-btn" data-jump-tab="finops">Optimize Spend &rarr;</button>
+              </div>
+            </article>
+            <article class="scorecard-card" data-domain="secops">
+              <div class="scorecard-head">
+                <span class="scorecard-title">CVE &amp; Patch Hygiene</span>
+                <span id="sc-badge-secops" class="badge badge-neutral">--</span>
+              </div>
+              <div class="scorecard-bar-track"><div id="sc-bar-secops" class="scorecard-bar bar-good"></div></div>
+              <div class="scorecard-foot">
+                <span id="sc-meta-secops" class="muted">--</span>
+                <button type="button" class="link-btn" data-jump-tab="security">Patch CVEs &rarr;</button>
+              </div>
+            </article>
+            <article class="scorecard-card" data-domain="executive">
+              <div class="scorecard-head">
+                <span class="scorecard-title">Governance &amp; Autonomy</span>
+                <span id="sc-badge-gov" class="badge badge-neutral">--</span>
+              </div>
+              <div class="scorecard-bar-track"><div id="sc-bar-gov" class="scorecard-bar bar-good"></div></div>
+              <div class="scorecard-foot">
+                <span id="sc-meta-gov" class="muted">--</span>
+                <button type="button" class="link-btn" data-jump-tab="remediations">Review Fixes &rarr;</button>
+              </div>
+            </article>
+          </section>
+
           <div class="cockpit-grid">
             <div class="cockpit-col">
               <div>
@@ -890,6 +956,32 @@
       </main>
     </div>
   </div>
+
+  <!-- Global Command Palette (Ctrl+K) -->
+  <div id="cmd-palette" class="cmd-backdrop hidden" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <div class="cmd-modal">
+      <div class="cmd-input-row">
+        <input id="cmd-input" type="text" placeholder="Jump to tab, run workflow, search project or CVE..." autocomplete="off">
+        <button id="cmd-close-btn" type="button" class="btn btn-sm">Esc</button>
+      </div>
+      <div id="cmd-results" class="cmd-results" role="listbox"></div>
+    </div>
+  </div>
+
+  <!-- Slide-Over Contextual Inspector Drawer -->
+  <div id="inspector-backdrop" class="drawer-backdrop hidden" aria-hidden="true"></div>
+  <aside id="inspector-drawer" class="inspector-drawer hidden" aria-label="Contextual Inspector">
+    <div class="drawer-head">
+      <div>
+        <span id="drawer-kind-badge" class="badge badge-notify">Inspector</span>
+        <h2 id="drawer-title" class="drawer-title">--</h2>
+        <p id="drawer-subtitle" class="muted">--</p>
+      </div>
+      <button id="drawer-close-btn" type="button" class="btn btn-sm">Close</button>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+    <div id="drawer-actions" class="drawer-actions"></div>
+  </aside>
 
   <script src="/static/app.js"></script>
 </body>

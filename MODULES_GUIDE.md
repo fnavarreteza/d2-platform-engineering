@@ -1,4 +1,4 @@
-# Solution & Modules Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.9.1`)
+# Solution & Modules Guide: Multi-Service GCP Day-2 Agentic Engineering Platform (`v0.10.0`)
 
 This document explains **why** the platform exists, **how** its layers fit together, and the exact **purpose, inputs, outputs, GCP integrations, and extension seams** of every module and file in the repository.
 

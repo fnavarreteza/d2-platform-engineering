@@ -1,4 +1,4 @@
-# GCP Day-2 Agentic Engineering Platform (`v0.9.1`)
+# GCP Day-2 Agentic Engineering Platform (`v0.10.0`)
 
 Brownfield-first Day-2 engineering control plane for existing **GKE**, **Cloud Run**, **Cloud SQL**, **GCE**, **Dataproc**, and **Vertex AI** workloads across a **single project**, **multiple projects** (selectable via organization project checkboxes in the UI), a **GCP folder**, or an **entire Google Cloud organization**—with **no GKE cluster required at deploy time** and **zero default service accounts** (dedicated `day2-adk-builder`, `day2-adk-observer`, and `day2-adk-invoker` SAs). Built with **Gemini**, **Google Agent Development Kit (ADK)**, **Cloud Asset Inventory v1**, **Essential Contacts v1**, **Security Command Center v1**, **Artifact Analysis**, **Cloud Monitoring v3**, **FastAPI**, **OPA (Rego)**, **Terraform**, and **Cloud Run v2**.
 
